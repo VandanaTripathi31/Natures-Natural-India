@@ -145,6 +145,12 @@ const socials = [
 
 const certs = ["ISO 9001", "WHO-GMP", "HACCP", "HALAL", "KOSHER"];
 
+// Certification logos shown under the chips in the footer's lower-left
+// corner (client change request: FDA + USDA on every page).
+// TODO: add { src: "/images/FDA.png", alt: "FDA Approved" } once the client
+// supplies a clean FDA logo file (none exists in the repo).
+const certLogos = [{ src: "/images/USDA.png", alt: "USDA Organic" }];
+
 /* ── Styles ────────────────────────────────────────────────── */
 const headingStyle = {
   fontSize: "10.5px",
@@ -305,6 +311,48 @@ export default function Footer({ onInquiryOpen, categories = [] }) {
                   }}
                 >
                   {c}
+                </span>
+              ))}
+            </div>
+
+            {/* Certification logos (FDA / USDA) */}
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: "12px",
+                marginTop: "14px",
+              }}
+            >
+              {certLogos.map(({ src, alt }) => (
+                // Light chip so the (transparent) logos stay legible on the
+                // dark footer. The source PNGs carry a lot of transparent
+                // padding, so the image is scaled up inside the clipped chip.
+                <span
+                  key={src}
+                  style={{
+                    display: "inline-block",
+                    width: "72px",
+                    height: "72px",
+                    overflow: "hidden",
+                    background: "#faf6ee",
+                    borderRadius: "8px",
+                  }}
+                >
+                  <img
+                    src={src}
+                    alt={alt}
+                    width={72}
+                    height={72}
+                    loading="lazy"
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "contain",
+                      transform: "scale(1.7)",
+                    }}
+                  />
                 </span>
               ))}
             </div>

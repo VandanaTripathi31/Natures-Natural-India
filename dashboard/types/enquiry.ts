@@ -5,8 +5,11 @@ export type Enquiry = {
   name: string;
   email: string;
   phone?: string;
+  company?: string;
   country?: string;
   category?: string;
+  products?: string;
+  purpose?: string;
   quantity?: string;
   message?: string;
   source?: string;

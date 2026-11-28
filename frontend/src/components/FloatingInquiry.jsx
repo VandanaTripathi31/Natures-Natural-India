@@ -8,20 +8,6 @@ import apiClient from "../lib/api-client";
 // form still works; the backend applies the same rule with its secret key.
 const RECAPTCHA_SITE_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
 
-const countries = [
-  "United States",
-  "United Kingdom",
-  "Germany",
-  "France",
-  "Australia",
-  "Canada",
-  "UAE",
-  "Japan",
-  "Singapore",
-  "India",
-  "Other",
-];
-
 const productCategories = [
   "Essential Oils",
   "Carrier Oils",
@@ -172,6 +158,26 @@ function StyledTextarea({ ...props }) {
       onBlur={() => setFocused(false)}
     />
   );
+}
+
+// Mandatory fields of this form (label is only used for documentation; the
+// per-field message shown to the visitor is set in handleSubmit).
+const REQUIRED_FIELDS = {
+  name: "Full Name",
+  email: "Email",
+  phone: "Phone / WhatsApp",
+  country: "Country",
+  products: "Products Required",
+  purpose: "Purpose",
+};
+
+// 6–15 digits, optionally with + ( ) - . and spaces. Same rule as the
+// backend's isValidPhone() in enquiryController.js.
+function isValidPhone(value) {
+  const text = String(value ?? "").trim();
+  if (!/^[+\d\s().-]+$/.test(text)) return false;
+  const digits = text.replace(/\D/g, "");
+  return digits.length >= 6 && digits.length <= 15;
 }
 
 const EMPTY_FORM = {
@@ -364,13 +370,15 @@ export default function InquiryWidget() {
     }, 260);
   };
 
-  const REQUIRED_FIELDS = { name: "Full Name", email: "Email", country: "Country" };
-
   const handleSubmit = async () => {
     // Flag every empty mandatory field at once, each under its own input.
+    // Keep in sync with INQUIRY_REQUIRED in backend enquiryController.js.
     const errors = {};
     for (const key of Object.keys(REQUIRED_FIELDS)) {
       if (!form[key]?.trim()) errors[key] = "This is mandatory field";
+    }
+    if (!errors.phone && !isValidPhone(form.phone)) {
+      errors.phone = "Please enter a valid phone / WhatsApp number";
     }
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
@@ -411,11 +419,16 @@ export default function InquiryWidget() {
         name: form.name,
         email: form.email,
         phone: form.phone,
+        company: form.company,
         country: form.country,
         category: form.category,
+        products: form.products,
+        purpose: form.purpose,
         quantity: form.quantity,
         message: form.message,
         source: typeof window !== "undefined" ? window.location.pathname : "",
+        // Tells the backend to enforce this form's mandatory fields.
+        formType: "inquiry",
         captchaToken,
       });
     } catch (err) {
@@ -429,9 +442,13 @@ export default function InquiryWidget() {
       } catch {
         /* widget may already be gone */
       }
+      // 400 = backend validation (e.g. a mandatory field missing): show its
+      // specific message so the visitor knows what to fix.
       setSubmitError(
-        "Sorry, your enquiry could not be sent. Please try again, or email " +
-          "us directly at info@naturesnaturalindia.com.",
+        err?.response?.status === 400 && err.response.data?.message
+          ? err.response.data.message
+          : "Sorry, your enquiry could not be sent. Please try again, or email " +
+              "us directly at info@naturesnaturalindia.com.",
       );
       return;
     }
@@ -741,9 +758,11 @@ export default function InquiryWidget() {
                         onChange={set("email")}
                       />
                     </Field>
-                    <Field label="Phone / WhatsApp">
+                    <Field label="Phone / WhatsApp *" error={fieldErrors.phone}>
                       <StyledInput
                         type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
                         placeholder="+1 234 567 8900"
                         value={form.phone}
                         onChange={set("phone")}
@@ -761,15 +780,13 @@ export default function InquiryWidget() {
                     }}
                   >
                     <Field label="Country *" error={fieldErrors.country}>
-                      <StyledSelect
+                      <StyledInput
+                        type="text"
+                        autoComplete="country-name"
+                        placeholder="Enter your country"
                         value={form.country}
                         onChange={set("country")}
-                      >
-                        <option value="">Select Country</option>
-                        {countries.map((c) => (
-                          <option key={c}>{c}</option>
-                        ))}
-                      </StyledSelect>
+                      />
                     </Field>
                     <Field label="Product Category">
                       <StyledSelect
@@ -784,7 +801,7 @@ export default function InquiryWidget() {
                     </Field>
                   </div>
 
-                  <Field label="Products Required">
+                  <Field label="Products Required *" error={fieldErrors.products}>
                     <StyledInput
                       type="text"
                       placeholder="e.g. Lavender Oil, Argan Oil, Custom Blend"
@@ -813,7 +830,7 @@ export default function InquiryWidget() {
                         ))}
                       </StyledSelect>
                     </Field>
-                    <Field label="Purpose">
+                    <Field label="Purpose *" error={fieldErrors.purpose}>
                       <StyledSelect
                         value={form.purpose}
                         onChange={set("purpose")}
