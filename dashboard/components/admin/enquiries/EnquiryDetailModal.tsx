@@ -42,9 +42,12 @@ export default function EnquiryDetailModal({
         <Field label="Name" value={enquiry.name} />
         <Field label="Email" value={enquiry.email} />
         <Field label="Phone" value={enquiry.phone} />
+        <Field label="Company" value={enquiry.company} />
         <Field label="Country" value={enquiry.country} />
         <Field label="Product" value={enquiry.category} />
+        <Field label="Products Required" value={enquiry.products} />
         <Field label="Quantity" value={enquiry.quantity} />
+        <Field label="Purpose" value={enquiry.purpose} />
         <Field label="Message" value={enquiry.message} />
         <Field label="Source" value={enquiry.source} />
         <Field label="Status" value={enquiry.status} />

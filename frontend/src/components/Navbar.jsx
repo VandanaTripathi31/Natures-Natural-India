@@ -164,7 +164,7 @@ const TopBar = ({ scrolled, onOpenInquiry }) => (
             (e.currentTarget.style.background = "rgba(196,168,130,0.18)")
           }
         >
-          Register
+          Enquire Now
         </a>
       </div>
     </div>

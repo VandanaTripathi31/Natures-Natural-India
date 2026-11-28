@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useMemo } from "react";
-import Image from "next/image";
 import { motion } from "framer-motion";
 import { Calendar, Tag as TagIcon, User } from "lucide-react";
 import Breadcrumb from "../Breadcrumb";
 import BlogCard, { formatBlogDate } from "./BlogCard";
+import SafeImage from "../ui/SafeImage";
 import { resolveImageUrl } from "../../lib/image-url";
 
 const fadeUp = {
@@ -43,10 +43,23 @@ export default function BlogDetailView({ blog, related = [] }) {
     const images = container.querySelectorAll("img");
 
     images.forEach((img) => {
-      if (!img.getAttribute("src")) {
+      const rawSrc = img.getAttribute("src");
+      if (!rawSrc) {
         img.style.display = "none";
         return;
       }
+
+      // Article HTML is migrated content: srcs may be relative
+      // ("/media/wysiwyg/x.jpg") or protocol-relative. Resolve them against
+      // the legacy site root like every other image on the site, and drop
+      // the Referer — the legacy host's hotlink protection 403s any request
+      // carrying a cross-origin Referer. (The migration stamps this on new
+      // imports; this covers rows imported before that or edited since.)
+      const resolved = resolveImageUrl(rawSrc);
+      if (resolved && resolved !== rawSrc) img.setAttribute("src", resolved);
+      img.setAttribute("referrerpolicy", "no-referrer");
+      img.setAttribute("loading", "lazy");
+      img.style.height = "auto";
 
       if (img.complete && img.naturalWidth === 0) {
         img.style.display = "none";
@@ -94,18 +107,20 @@ export default function BlogDetailView({ blog, related = [] }) {
               )}
             </div>
           </motion.div>
-          {heroImageUrl && (
-            <div className="relative mt-8 aspect-[16/9] w-full overflow-hidden rounded-2xl bg-white">
-              <Image
-                src={heroImageUrl}
-                alt={blog.title}
-                fill
-                priority
-                className="object-cover"
-                sizes="(max-width: 768px) 100vw, 768px"
-              />
-            </div>
-          )}
+          {/* SafeImage (same component BlogCard uses): serves legacy-host
+              images directly (the Next image optimizer gets a 403 from the
+              legacy server and renders a blank box), sends no Referer, and
+              falls back to the site placeholder if the file is missing. */}
+          <div className="relative mt-8 aspect-[16/9] w-full overflow-hidden rounded-2xl bg-white">
+            <SafeImage
+              src={heroImageUrl}
+              alt={blog.title}
+              fill
+              priority
+              className="object-cover"
+              sizes="(max-width: 768px) 100vw, 768px"
+            />
+          </div>
 
           <div
             ref={contentRef}

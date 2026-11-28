@@ -1,3 +1,10 @@
+import {
+  TEXT_FIELD_LIMITS,
+  sanitizeImageOrder,
+  sanitizeSections,
+  sanitizeSpecifications,
+} from "../utils/productContent.js";
+
 function parseBoolean(value, fallback = true) {
   if (value === undefined || value === null || value === "") {
     return fallback;
@@ -90,12 +97,43 @@ function validateSeoFields(body) {
     return "Meta title cannot exceed 70 characters";
   }
 
-  if (metaDescription && String(metaDescription).length > 160) {
-    return "Meta description cannot exceed 160 characters";
+  if (metaDescription && String(metaDescription).length > 255) {
+    return "Meta description cannot exceed 255 characters";
   }
 
   if (metaKeywords && String(metaKeywords).length > 255) {
     return "Meta keywords cannot exceed 255 characters";
+  }
+
+  return null;
+}
+
+// Extended fields shared by create and update. A field that was not sent is
+// left alone (undefined); sent values are trimmed/normalised in place.
+function normalizeContentFields(body) {
+  // Multipart form submission turns textarea line breaks into CRLF; store
+  // plain LF so text round-trips identically.
+  if (typeof body.description === "string") {
+    body.description = body.description.replace(/\r\n?/g, "\n");
+  }
+
+  for (const [field, limit] of Object.entries(TEXT_FIELD_LIMITS)) {
+    if (body[field] === undefined) continue;
+    body[field] = String(body[field]).replace(/\r\n?/g, "\n").trim();
+    if (body[field].length > limit) {
+      return `${field} cannot exceed ${limit} characters`;
+    }
+  }
+
+  for (const [field, sanitize] of [
+    ["sections", sanitizeSections],
+    ["specifications", sanitizeSpecifications],
+    ["imageOrder", sanitizeImageOrder],
+  ]) {
+    if (body[field] === undefined) continue;
+    const result = sanitize(body[field]);
+    if (result.error) return result.error;
+    body[field] = result.value;
   }
 
   return null;
@@ -128,6 +166,12 @@ export function validateCreateProduct(req, res, next) {
     return res.status(400).json({ message: seoError });
   }
 
+  const contentError = normalizeContentFields(req.body);
+
+  if (contentError) {
+    return res.status(400).json({ message: contentError });
+  }
+
   req.body.isActive = parseBoolean(req.body.isActive, true);
   req.body.featured = parseBoolean(req.body.featured, false);
   req.body.benefits = parseStringArray(req.body.benefits);
@@ -158,6 +202,12 @@ export function validateUpdateProduct(req, res, next) {
 
   if (seoError) {
     return res.status(400).json({ message: seoError });
+  }
+
+  const contentError = normalizeContentFields(req.body);
+
+  if (contentError) {
+    return res.status(400).json({ message: contentError });
   }
 
   if (req.body.isActive !== undefined) {

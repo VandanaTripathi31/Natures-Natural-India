@@ -20,10 +20,27 @@ const enquirySchema = new mongoose.Schema(
       trim: true,
       maxlength: 40,
     },
+    company: {
+      type: String,
+      trim: true,
+      maxlength: 160,
+    },
     country: {
       type: String,
       trim: true,
       maxlength: 80,
+    },
+    // "Products Required" (free text) and "Purpose" from the Send Your
+    // Inquiry form. Mandatory for that form (see enquiryController).
+    products: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+    },
+    purpose: {
+      type: String,
+      trim: true,
+      maxlength: 120,
     },
     category: {
       type: String,

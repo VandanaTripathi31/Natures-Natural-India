@@ -30,6 +30,7 @@ function buildProductFormData(
   values: ProductFormValues,
   images: File[] = [],
   removedImageIds: string[] = [],
+  imageOrder: string[] = [],
 ) {
   const formData = new FormData();
 
@@ -46,6 +47,21 @@ function buildProductFormData(
   formData.append("metaDescription", values.metaDescription);
   formData.append("metaKeywords", values.metaKeywords);
   formData.append("isActive", String(values.isActive));
+  formData.append("productCode", values.productCode);
+  formData.append("overview", values.overview);
+  formData.append("blendsWith", values.blendsWith);
+  formData.append("history", values.history);
+  formData.append("storage", values.storage);
+  formData.append("precautions", values.precautions);
+  formData.append("faqs", values.faqs);
+  formData.append("specifications", JSON.stringify(values.specifications));
+  formData.append("sections", JSON.stringify(values.sections));
+
+  // Final image order (first = primary): existing images by public_id/url,
+  // newly added files as "new:<index>" in upload order.
+  if (imageOrder.length) {
+    formData.append("imageOrder", JSON.stringify(imageOrder));
+  }
 
   if (removedImageIds.length) {
     formData.append("removedImageIds", JSON.stringify(removedImageIds));
@@ -94,10 +110,14 @@ export const productService = {
     return { products: data.products.map(normalizeProduct) };
   },
 
-  async create(values: ProductFormValues, images: File[] = []) {
+  async create(
+    values: ProductFormValues,
+    images: File[] = [],
+    imageOrder: string[] = [],
+  ) {
     const response = await fetch("/api/products", {
       method: "POST",
-      body: buildProductFormData(values, images),
+      body: buildProductFormData(values, images, [], imageOrder),
     });
 
     return handleResponse<{ message: string; product: Product }>(response);
@@ -108,10 +128,11 @@ export const productService = {
     values: ProductFormValues,
     images: File[] = [],
     removedImageIds: string[] = [],
+    imageOrder: string[] = [],
   ) {
     const response = await fetch(`/api/products/${id}`, {
       method: "PUT",
-      body: buildProductFormData(values, images, removedImageIds),
+      body: buildProductFormData(values, images, removedImageIds, imageOrder),
     });
 
     return handleResponse<{ message: string; product: Product }>(response);

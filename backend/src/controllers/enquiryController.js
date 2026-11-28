@@ -22,16 +22,68 @@ async function verifyRecaptcha(token) {
   }
 }
 
+// Mandatory fields of the "Send Your Inquiry" popup (formType "inquiry").
+// Keep in sync with REQUIRED_FIELDS in frontend/src/components/FloatingInquiry.jsx.
+// The Contact Us page posts to the same endpoint with a different (smaller)
+// field set, so these rules only apply when the client declares formType.
+const INQUIRY_REQUIRED = {
+  name: "Full Name",
+  email: "Email",
+  phone: "Phone / WhatsApp",
+  country: "Country",
+  products: "Products Required",
+  purpose: "Purpose",
+};
+
+// A phone/WhatsApp number must contain 6–15 digits; "+", spaces, dashes,
+// dots and parentheses are allowed as separators. Same rule as the frontend.
+export function isValidPhone(value) {
+  const text = String(value ?? "").trim();
+  if (!/^[+\d\s().-]+$/.test(text)) return false;
+  const digits = text.replace(/\D/g, "");
+  return digits.length >= 6 && digits.length <= 15;
+}
+
 // POST /api/public/enquiries  — public form submission.
 export async function createEnquiry(req, res) {
   try {
-    const { name, email, phone, country, category, quantity, message, source } =
-      req.body ?? {};
+    const {
+      name,
+      email,
+      phone,
+      company,
+      country,
+      category,
+      products,
+      purpose,
+      quantity,
+      message,
+      source,
+      formType,
+    } = req.body ?? {};
 
     if (!name || !email) {
       return res
         .status(400)
         .json({ message: "Name and email are required." });
+    }
+
+    if (formType === "inquiry") {
+      const body = req.body ?? {};
+      const missing = Object.entries(INQUIRY_REQUIRED)
+        .filter(([key]) => !String(body[key] ?? "").trim())
+        .map(([, label]) => label);
+      if (missing.length > 0) {
+        return res.status(400).json({
+          message: `Please fill in the mandatory fields: ${missing.join(", ")}.`,
+          fields: missing,
+        });
+      }
+      if (!isValidPhone(phone)) {
+        return res.status(400).json({
+          message: "Please enter a valid Phone / WhatsApp number.",
+        });
+      }
     }
 
     const captcha = await verifyRecaptcha(
@@ -60,8 +112,11 @@ export async function createEnquiry(req, res) {
       name,
       email,
       phone,
+      company,
       country,
       category,
+      products,
+      purpose,
       quantity,
       message,
       source,
@@ -99,7 +154,9 @@ export async function listEnquiries(req, res) {
         { email: regex },
         { phone: regex },
         { country: regex },
+        { company: regex },
         { category: regex },
+        { products: regex },
         { message: regex },
       ];
     }

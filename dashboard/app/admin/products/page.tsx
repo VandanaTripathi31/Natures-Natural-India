@@ -61,14 +61,14 @@ export default function ProductsPage() {
 
   useEffect(() => { fetchProducts(); }, [fetchProducts]);
 
-  async function handleFormSubmit(values: ProductFormValues, images: File[], removedImageIds: string[]) {
+  async function handleFormSubmit(values: ProductFormValues, images: File[], removedImageIds: string[], imageOrder: string[]) {
     setIsSubmitting(true);
     try {
       if (formMode === "create") {
-        await productService.create(values, images);
+        await productService.create(values, images, imageOrder);
         toast.success("Product created successfully");
       } else if (selectedProduct) {
-        await productService.update(selectedProduct.id, values, images, removedImageIds);
+        await productService.update(selectedProduct.id, values, images, removedImageIds, imageOrder);
         toast.success("Product updated successfully");
       }
       setIsFormOpen(false);

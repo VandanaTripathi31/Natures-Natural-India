@@ -73,6 +73,12 @@ export default async function SeoProductPage({ params }) {
     redirect(productHref(product.category.slug, product.slug));
   }
 
+  // Same for a renamed product: an old slug (kept in Product.previousSlugs
+  // by the admin panel) still resolves, but is redirected to the current one.
+  if (product.slug && product.slug !== productSlug) {
+    redirect(productHref(product.category?.slug ?? categorySlug, product.slug));
+  }
+
   return (
     <ProductPageView
       product={product}

@@ -66,7 +66,9 @@ const productSchema = new mongoose.Schema(
     metaDescription: {
       type: String,
       trim: true,
-      maxlength: [160, "Meta description cannot exceed 160 characters"],
+      // Raised from 160: the client's supplied carrier-oil descriptions are
+      // 206–220 characters and must be stored verbatim (matches Blog model).
+      maxlength: [255, "Meta description cannot exceed 255 characters"],
     },
     metaKeywords: {
       type: String,
@@ -93,6 +95,44 @@ const productSchema = new mongoose.Schema(
     // Flash Point, Refractive Index, Solubility, Shelf Life, Odor, Colour,
     // Appearance, etc.) preserved verbatim as label/value pairs so the
     // product page can render the full spec table without schema churn.
+    // Ordered, structured page content supplied by the client (Google Docs),
+    // rendered in the product page's Overview tab. Each section keeps its own
+    // heading and an ordered list of blocks, so differing doc layouts are
+    // preserved instead of being forced into fixed fields. Empty for
+    // products that have no supplied content (they fall back to the
+    // field-based Overview).
+    sections: [
+      {
+        _id: false,
+        heading: { type: String, trim: true },
+        blocks: [
+          {
+            _id: false,
+            type: {
+              type: String,
+              enum: ["paragraph", "subheading", "list", "rows"],
+              required: true,
+            },
+            text: { type: String },
+            items: { type: [String], default: undefined },
+            rows: {
+              type: [{ _id: false, label: String, value: String }],
+              default: undefined,
+            },
+          },
+        ],
+      },
+    ],
+    // Set only by migration/oils/import-oils.js — records which source
+    // document the content came from so re-runs are idempotent and never
+    // touch hand-edited / pre-existing products.
+    contentImport: {
+      _id: false,
+      source: String,
+      docId: String,
+      hash: String,
+      importedAt: Date,
+    },
     specifications: [
       {
         _id: false,
