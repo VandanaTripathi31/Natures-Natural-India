@@ -8,6 +8,12 @@ export const metadata = {
     "100% Natural Essential Oils & Cold Pressed Oils - Natures Natural India",
   description:
     "Natures Natural India is a manufacturer and wholesaler of the largest number of essential oils, carrier oils, hydrosols, absolute oils, Indian traditional attar, synergy blends.",
+  // Renders <meta name="google-site-verification" content="..."> in the
+  // <head> of the homepage only (page-level metadata is not inherited by
+  // other routes).
+  verification: {
+    google: "eA67Svi9HlqwXUfTbpwHnL8Jjd17oIiBTYq6pwaiT04",
+  },
 };
 
 const organizationSchema = {

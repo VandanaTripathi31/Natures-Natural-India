@@ -70,9 +70,12 @@ function buildMessage(enquiry) {
       <table style="font-family:Arial,sans-serif;font-size:14px;border-collapse:collapse">
         ${row("Name", enquiry.name)}
         ${row("Email", enquiry.email)}
-        ${row("Phone", enquiry.phone)}
+        ${row("Phone / WhatsApp", enquiry.phone)}
+        ${row("Company", enquiry.company)}
         ${row("Country", enquiry.country)}
         ${row("Product/Category", enquiry.category)}
+        ${row("Products Required", enquiry.products)}
+        ${row("Purpose", enquiry.purpose)}
         ${row("Quantity", enquiry.quantity)}
         ${row("Message", enquiry.message)}
         ${row("Source page", enquiry.source)}
