@@ -143,12 +143,11 @@ const socials = [
   },
 ];
 
-const certs = ["ISO 9001", "WHO-GMP", "HACCP", "HALAL", "KOSHER"];
+const certs = ["ISO 9001", "WHO-GMP", "HACCP", "HALAL", "KOSHER", "FDA"];
 
 // Certification logos shown under the chips in the footer's lower-left
 // corner (client change request: FDA + USDA on every page).
-// TODO: add { src: "/images/FDA.png", alt: "FDA Approved" } once the client
-// supplies a clean FDA logo file (none exists in the repo).
+// FDA is shown as a text chip (see `certs`) per client instruction — no logo.
 const certLogos = [{ src: "/images/USDA.png", alt: "USDA Organic" }];
 
 /* ── Styles ────────────────────────────────────────────────── */
