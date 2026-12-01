@@ -3,7 +3,7 @@ export function notFoundHandler(_req, res) {
 }
 
 export function errorHandler(error, _req, res, _next) {
-  if (error instanceof multerError(error)) {
+  if (isUploadError(error)) {
     return res.status(400).json({ message: error.message });
   }
 
@@ -27,6 +27,6 @@ export function errorHandler(error, _req, res, _next) {
   });
 }
 
-function multerError(error) {
+function isUploadError(error) {
   return error?.name === "MulterError" || /image files/i.test(error?.message ?? "");
 }
