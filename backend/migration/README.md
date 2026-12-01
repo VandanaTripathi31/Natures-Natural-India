@@ -144,3 +144,26 @@ migration added and leaves anything created by hand untouched.
 ## Logs
 
 Every run writes a timestamped log to `migration/logs/` (git-ignored).
+
+## Oils content import (Essential / Carrier oils)
+
+`migration/oils/` imports the client-supplied oil pages (Google Sheet → linked
+Google Docs → `content.json`) and images (the two RAR archives) as ordinary
+**Product** records under the existing `organic-essential-oil` and
+`organic-carrier-oil` categories. Imported products are fully manageable in
+the admin panel afterwards (Detailed content editor, image order/primary).
+
+```bash
+# dry run (default) — writes and uploads nothing; reports conflicts
+npm run import:oils:dry -- --images-dir /path/to/extracted   # contains "Organic Essential Oils/" and "Organic Carrier Oils/"
+# apply (needs MONGO_URI + Cloudinary credentials)
+npm run import:oils -- --images-dir /path/to/extracted
+```
+
+Safety: never deletes, never touches categories, never overwrites an existing
+product (conflicts are listed; `--fill-empty` fills only empty fields),
+look-alike names are reported as possible duplicates (`--force-similar`), and a
+product edited in the admin panel after import is protected from re-imports.
+Cade Oil (deleted source doc) and Agarwood Oil (no content) stay pending.
+`parse-docs.py` regenerates `content.json` from the exported Google Docs HTML.
+Tests: `npm test`.

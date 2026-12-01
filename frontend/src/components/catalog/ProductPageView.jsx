@@ -274,7 +274,7 @@ export default function ProductPageView({
                     <motion.p
                       variants={fadeUp}
                       custom={3}
-                      className="text-sm leading-7 text-[var(--color-text-muted)]"
+                      className="whitespace-pre-line text-sm leading-7 text-[var(--color-text-muted)]"
                     >
                       {product.description}
                     </motion.p>

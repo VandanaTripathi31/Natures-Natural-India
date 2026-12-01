@@ -2,22 +2,34 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { ImagePlus, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ImagePlus, Star, X } from "lucide-react";
 import type { ProductImage } from "@/types/product";
 
 type PreviewItem = {
   id: string;
   url: string;
   file?: File;
-  publicId?: string;
   isExisting?: boolean;
 };
 
 type MultipleImageUploadProps = {
   existingImages?: ProductImage[];
-  onChange: (files: File[], removedPublicIds: string[]) => void;
+  // files: newly added files (in display order); removedIds: existing images
+  // deleted by the admin; order: the final image order — existing images by
+  // key (public_id, or url for legacy images without one) and new files as
+  // "new:<index>". The FIRST image is the primary one.
+  onChange: (files: File[], removedIds: string[], order: string[]) => void;
   disabled?: boolean;
 };
+
+// An existing image is identified by its Cloudinary public_id, or by its URL
+// when it has none (legacy images).
+const imageKey = (image: ProductImage) => image.public_id || image.url;
+
+function buildOrder(items: PreviewItem[]) {
+  let newIndex = 0;
+  return items.map((item) => (item.file ? `new:${newIndex++}` : item.id));
+}
 
 export default function MultipleImageUpload({
   existingImages = [],
@@ -27,8 +39,8 @@ export default function MultipleImageUpload({
   const inputRef = useRef<HTMLInputElement>(null);
   const onChangeRef = useRef(onChange);
   const [previews, setPreviews] = useState<PreviewItem[]>([]);
-  const [removedPublicIds, setRemovedPublicIds] = useState<string[]>([]);
-  const resetKey = existingImages.map((image) => image.public_id).join("|");
+  const [removedIds, setRemovedIds] = useState<string[]>([]);
+  const resetKey = existingImages.map(imageKey).join("|");
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -37,20 +49,19 @@ export default function MultipleImageUpload({
   useEffect(() => {
     setPreviews(
       existingImages.map((image) => ({
-        id: image.public_id,
+        id: imageKey(image),
         url: image.url,
-        publicId: image.public_id,
         isExisting: true,
       })),
     );
-    setRemovedPublicIds([]);
-  }, [resetKey, existingImages]);
+    setRemovedIds([]);
+    onChangeRef.current([], [], existingImages.map(imageKey));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey]);
 
-  function notifyChange(nextPreviews: PreviewItem[], nextRemoved: string[]) {
-    const files = nextPreviews
-      .filter((item) => item.file)
-      .map((item) => item.file!);
-    onChangeRef.current(files, nextRemoved);
+  function notifyChange(next: PreviewItem[], nextRemoved: string[]) {
+    const files = next.filter((item) => item.file).map((item) => item.file!);
+    onChangeRef.current(files, nextRemoved, buildOrder(next));
   }
 
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -64,7 +75,7 @@ export default function MultipleImageUpload({
 
     setPreviews((current) => {
       const next = [...current, ...newPreviews];
-      notifyChange(next, removedPublicIds);
+      notifyChange(next, removedIds);
       return next;
     });
 
@@ -78,14 +89,8 @@ export default function MultipleImageUpload({
       URL.revokeObjectURL(item.url);
     }
 
-    const nextRemoved =
-      item.isExisting && item.publicId
-        ? [...removedPublicIds, item.publicId]
-        : removedPublicIds;
-
-    if (item.isExisting && item.publicId) {
-      setRemovedPublicIds(nextRemoved);
-    }
+    const nextRemoved = item.isExisting ? [...removedIds, item.id] : removedIds;
+    if (item.isExisting) setRemovedIds(nextRemoved);
 
     setPreviews((current) => {
       const next = current.filter((preview) => preview.id !== item.id);
@@ -94,6 +99,20 @@ export default function MultipleImageUpload({
     });
   }
 
+  function reorder(from: number, to: number) {
+    setPreviews((current) => {
+      if (to < 0 || to >= current.length || from === to) return current;
+      const next = [...current];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      notifyChange(next, removedIds);
+      return next;
+    });
+  }
+
+  const tileButton =
+    "rounded-full bg-[#3e2b1e]/85 p-1 text-white transition hover:bg-[#3e2b1e] disabled:opacity-40";
+
   return (
     <div className="space-y-3">
       <label className="block text-sm font-medium text-[var(--text-primary)]">
@@ -101,10 +120,16 @@ export default function MultipleImageUpload({
       </label>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-        {previews.map((preview) => (
+        {previews.map((preview, index) => (
           <div
             key={preview.id}
-            className="relative aspect-square overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]"
+            className={`relative aspect-square overflow-hidden rounded-xl border bg-[var(--surface-muted)] ${
+              index === 0
+                ? "border-[var(--brand-coffee-brown)] ring-2 ring-[var(--brand-coffee-brown)]/30"
+                : "border-[var(--border)]"
+            }`}
+            data-testid="image-tile"
+            data-primary={index === 0 ? "true" : "false"}
           >
             <Image
               src={preview.url}
@@ -113,15 +138,55 @@ export default function MultipleImageUpload({
               className="object-cover"
               unoptimized={preview.url.startsWith("blob:")}
             />
+
+            {index === 0 ? (
+              <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-[#3e2b1e]/90 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+                <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                Primary
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => reorder(index, 0)}
+                className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-[#3e2b1e] shadow transition hover:bg-white"
+                aria-label="Make primary image"
+              >
+                <Star className="h-3 w-3" aria-hidden="true" />
+                Make primary
+              </button>
+            )}
+
             <button
               type="button"
               disabled={disabled}
               onClick={() => removePreview(preview)}
-              className="absolute right-2 top-2 rounded-full bg-[#3e2b1e]/85 p-1 text-white"
+              className={`absolute right-2 top-2 ${tileButton}`}
               aria-label="Remove image"
             >
               <X className="h-3.5 w-3.5" />
             </button>
+
+            <div className="absolute inset-x-2 bottom-2 flex justify-between">
+              <button
+                type="button"
+                disabled={disabled || index === 0}
+                onClick={() => reorder(index, index - 1)}
+                className={tileButton}
+                aria-label="Move image earlier"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={disabled || index === previews.length - 1}
+                onClick={() => reorder(index, index + 1)}
+                className={tileButton}
+                aria-label="Move image later"
+              >
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         ))}
 
@@ -147,7 +212,8 @@ export default function MultipleImageUpload({
       />
 
       <p className="text-xs text-[var(--text-muted)]">
-        Upload up to 10 images. PNG, JPG, or WEBP up to 5MB each.
+        Upload up to 10 images. PNG, JPG, or WEBP up to 5MB each. The first
+        image is the primary image shown in listings and on the product page.
       </p>
     </div>
   );

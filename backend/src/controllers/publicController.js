@@ -68,6 +68,7 @@ function formatPublicProduct(product) {
     precautions: product.precautions ?? "",
     faqs: product.faqs ?? "",
     specifications: product.specifications ?? [],
+    sections: product.sections ?? [],
     featured: product.featured,
     category,
     images: normalizeImages(product),

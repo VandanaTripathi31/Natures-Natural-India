@@ -6,6 +6,7 @@ import {
   deleteImages,
   uploadMultipleImageBuffers,
 } from "../../utils/cloudinaryUpload.js";
+import { applyImageOrder, imageKey } from "../utils/productContent.js";
 
 function formatCategoryRef(category) {
   if (!category) return null;
@@ -37,7 +38,31 @@ function normalizeImages(images = []) {
     .filter((image) => image.url);
 }
 
-function formatProduct(product) {
+// Slug for a product whose name changed. Unlike category-less createUniqueSlug
+// this also avoids any slug another product still answers to via
+// previousSlugs (the public API resolves those too).
+async function createProductSlug(name, excludeId = null) {
+  let slug = await createUniqueSlug(Product, name, excludeId);
+  const base = slug;
+  let counter = 1;
+  while (
+    await Product.exists({
+      ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+      previousSlugs: slug,
+    })
+  ) {
+    slug = `${base}-${counter}`;
+    counter += 1;
+    slug = await createUniqueSlug(Product, slug, excludeId);
+  }
+  return slug;
+}
+
+// `includeContent` adds the heavy editable page content (sections, overview,
+// specifications …). List responses omit it; the admin edit form loads the
+// full product by id (GET /:id) so it can never save a half-loaded form.
+function formatProduct(product, options) {
+  const includeContent = options?.includeContent === true;
   const category =
     product.category && typeof product.category === "object"
       ? formatCategoryRef(product.category)
@@ -55,6 +80,32 @@ function formatProduct(product) {
     extractionMethod: product.extractionMethod ?? "",
     benefits: product.benefits ?? [],
     uses: product.uses ?? [],
+    ...(includeContent
+      ? {
+        productCode: product.productCode ?? "",
+        overview: product.overview ?? "",
+        blendsWith: product.blendsWith ?? "",
+        history: product.history ?? "",
+        storage: product.storage ?? "",
+        precautions: product.precautions ?? "",
+        faqs: product.faqs ?? "",
+        specifications: (product.specifications ?? []).map((row) => ({
+          label: row.label ?? "",
+          value: row.value ?? "",
+        })),
+        sections: (product.sections ?? []).map((section) => ({
+          heading: section.heading ?? "",
+          blocks: (section.blocks ?? []).map((block) => ({
+            type: block.type,
+            ...(block.text !== undefined ? { text: block.text } : {}),
+            ...(block.items ? { items: [...block.items] } : {}),
+            ...(block.rows
+              ? { rows: block.rows.map((r) => ({ label: r.label, value: r.value })) }
+              : {}),
+          })),
+        })),
+      }
+      : {}),
     featured: product.featured,
     category,
     images: normalizeImages(product.images),
@@ -129,14 +180,15 @@ function applyRemovedImages(product, removedImageIds = []) {
     return [];
   }
 
+  // An image is identified by its Cloudinary public_id, or by its URL for
+  // legacy (reference-mode) images that have no public_id.
   const removedSet = new Set(removedImageIds);
+  const isRemoved = (image) => removedSet.has(imageKey(image));
   const imagesToDelete = product.images
-    .filter((image) => removedSet.has(image.public_id))
+    .filter((image) => isRemoved(image) && image.public_id)
     .map((image) => image.public_id);
 
-  product.images = product.images.filter(
-    (image) => !removedSet.has(image.public_id),
-  );
+  product.images = product.images.filter((image) => !isRemoved(image));
 
   return imagesToDelete;
 }
@@ -192,7 +244,9 @@ export async function getProductById(req, res) {
       return res.status(404).json({ message: "Product not found" });
     }
 
-    return res.status(200).json({ product: formatProduct(product) });
+    return res.status(200).json({
+      product: formatProduct(product, { includeContent: true }),
+    });
   } catch (error) {
     return res.status(500).json({
       message: "Failed to fetch product",
@@ -251,10 +305,24 @@ export async function createProduct(req, res) {
       metaDescription = "",
       metaKeywords = "",
       isActive = true,
+      productCode = "",
+      overview = "",
+      blendsWith = "",
+      history = "",
+      storage = "",
+      precautions = "",
+      faqs = "",
+      specifications = [],
+      sections = [],
+      imageOrder,
     } = req.body;
 
-    const slug = await createUniqueSlug(Product, name);
-    uploadedImages = await uploadProductImagesFromRequest(req);
+    const slug = await createProductSlug(name);
+    uploadedImages = applyImageOrder(
+      [],
+      await uploadProductImagesFromRequest(req),
+      imageOrder,
+    );
 
     const product = await Product.create({
       name: name.trim(),
@@ -272,6 +340,15 @@ export async function createProduct(req, res) {
       metaDescription: metaDescription?.trim(),
       metaKeywords: metaKeywords?.trim(),
       isActive,
+      productCode,
+      overview,
+      blendsWith,
+      history,
+      storage,
+      precautions,
+      faqs,
+      specifications,
+      sections,
     });
 
     const populated = await Product.findById(product._id).populate(
@@ -281,7 +358,7 @@ export async function createProduct(req, res) {
 
     return res.status(201).json({
       message: "Product created successfully",
-      product: formatProduct(populated),
+      product: formatProduct(populated, { includeContent: true }),
     });
   } catch (error) {
     if (uploadedImages.length) {
@@ -330,6 +407,16 @@ export async function updateProduct(req, res) {
       metaKeywords,
       isActive,
       removedImageIds = [],
+      productCode,
+      overview,
+      blendsWith,
+      history,
+      storage,
+      precautions,
+      faqs,
+      specifications,
+      sections,
+      imageOrder,
     } = req.body;
 
     if (category !== undefined) {
@@ -337,9 +424,22 @@ export async function updateProduct(req, res) {
       product.category = category;
     }
 
-    if (name !== undefined) {
+    // The slug (the public URL) only changes when the name genuinely
+    // changes. An edit that re-sends the unchanged name must NOT regenerate
+    // it — legacy products keep Magento-aligned slugs that differ from
+    // slugify(name). When it does change, the old slug is kept in
+    // previousSlugs so existing links keep resolving (and 301 to the new one).
+    if (name !== undefined && name.trim() !== product.name) {
+      const previousSlug = product.slug;
       product.name = name.trim();
-      product.slug = await createUniqueSlug(Product, name, product._id);
+      const nextSlug = await createProductSlug(name, product._id);
+      if (nextSlug !== previousSlug) {
+        product.slug = nextSlug;
+        const slugHistory = new Set(product.previousSlugs ?? []);
+        slugHistory.add(previousSlug);
+        slugHistory.delete(nextSlug);
+        product.previousSlugs = [...slugHistory];
+      }
     }
 
     if (description !== undefined) product.description = description.trim();
@@ -357,12 +457,28 @@ export async function updateProduct(req, res) {
     }
     if (metaKeywords !== undefined) product.metaKeywords = metaKeywords.trim();
     if (isActive !== undefined) product.isActive = isActive;
+    if (productCode !== undefined) product.productCode = productCode;
+    if (overview !== undefined) product.overview = overview;
+    if (blendsWith !== undefined) product.blendsWith = blendsWith;
+    if (history !== undefined) product.history = history;
+    if (storage !== undefined) product.storage = storage;
+    if (precautions !== undefined) product.precautions = precautions;
+    if (faqs !== undefined) product.faqs = faqs;
+    if (specifications !== undefined) product.specifications = specifications;
+    if (sections !== undefined) product.sections = sections;
 
     const imagesToDelete = applyRemovedImages(product, removedImageIds);
     uploadedImages = await uploadProductImagesFromRequest(req);
 
-    if (uploadedImages.length) {
-      product.images = [...product.images, ...uploadedImages];
+    if (uploadedImages.length || imageOrder !== undefined) {
+      // Keep surviving images, add the new uploads, then apply the admin's
+      // chosen order (first image = primary). Without an imageOrder this is
+      // the previous behaviour: existing images, then the new ones.
+      product.images = applyImageOrder(
+        product.images.map((image) => image),
+        uploadedImages,
+        imageOrder,
+      );
     }
 
     await product.save();
@@ -378,7 +494,7 @@ export async function updateProduct(req, res) {
 
     return res.status(200).json({
       message: "Product updated successfully",
-      product: formatProduct(populated),
+      product: formatProduct(populated, { includeContent: true }),
     });
   } catch (error) {
     if (uploadedImages.length) {

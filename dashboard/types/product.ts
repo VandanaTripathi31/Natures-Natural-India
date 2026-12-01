@@ -3,6 +3,22 @@ export type ProductImage = {
   url: string;
 };
 
+export type ProductKeyValue = {
+  label: string;
+  value: string;
+};
+
+export type ProductBlock =
+  | { type: "paragraph"; text: string }
+  | { type: "subheading"; text: string }
+  | { type: "list"; items: string[] }
+  | { type: "rows"; rows: ProductKeyValue[] };
+
+export type ProductSection = {
+  heading: string;
+  blocks: ProductBlock[];
+};
+
 export type ProductCategoryRef = {
   id: string;
   name: string;
@@ -30,6 +46,17 @@ export type Product = {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  // Editable page content. Only present on single-product responses
+  // (GET /api/products/:id, create, update) — list rows omit it.
+  productCode?: string;
+  overview?: string;
+  blendsWith?: string;
+  history?: string;
+  storage?: string;
+  precautions?: string;
+  faqs?: string;
+  specifications?: ProductKeyValue[];
+  sections?: ProductSection[];
 };
 
 export type ProductPagination = {
@@ -58,6 +85,15 @@ export type ProductFormValues = {
   metaDescription: string;
   metaKeywords: string;
   isActive: boolean;
+  productCode: string;
+  overview: string;
+  blendsWith: string;
+  history: string;
+  storage: string;
+  precautions: string;
+  faqs: string;
+  specifications: ProductKeyValue[];
+  sections: ProductSection[];
 };
 
 export type ProductQueryParams = {
@@ -82,4 +118,13 @@ export const defaultProductFormValues: ProductFormValues = {
   metaDescription: "",
   metaKeywords: "",
   isActive: true,
+  productCode: "",
+  overview: "",
+  blendsWith: "",
+  history: "",
+  storage: "",
+  precautions: "",
+  faqs: "",
+  specifications: [],
+  sections: [],
 };

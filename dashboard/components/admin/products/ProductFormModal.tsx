@@ -9,10 +9,18 @@ import {
 import AdminModal from "@/components/admin/ui/AdminModal";
 import { normalizeProductImages } from "@/lib/product-images";
 import type { Category } from "@/types/category";
-import type { Product, ProductFormValues } from "@/types/product";
+import type {
+  Product,
+  ProductFormValues,
+  ProductKeyValue,
+  ProductSection,
+} from "@/types/product";
 import { defaultProductFormValues } from "@/types/product";
 import { categoryService } from "@/services/categoryService";
+import { productService } from "@/services/productService";
 import MultipleImageUpload from "./MultipleImageUpload";
+import SectionsEditor from "./SectionsEditor";
+import KeyValueRows from "./KeyValueRows";
 import StatusToggle from "@/components/admin/categories/StatusToggle";
 import FeaturedToggle from "./FeaturedToggle";
 
@@ -22,7 +30,12 @@ type ProductFormModalProps = {
   product?: Product | null;
   isSubmitting?: boolean;
   onClose: () => void;
-  onSubmit: (values: ProductFormValues, images: File[], removedImageIds: string[]) => Promise<void>;
+  onSubmit: (
+    values: ProductFormValues,
+    images: File[],
+    removedImageIds: string[],
+    imageOrder: string[],
+  ) => Promise<void>;
 };
 
 const labelClass =
@@ -45,7 +58,16 @@ export default function ProductFormModal({
 }: ProductFormModalProps) {
   const imageFilesRef = useRef<File[]>([]);
   const removedImageIdsRef = useRef<string[]>([]);
+  const imageOrderRef = useRef<string[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  // Edit mode loads the FULL product (list rows don't carry the page content),
+  // and saving stays disabled until that has succeeded — so a half-loaded
+  // form can never overwrite stored content.
+  const [fullProduct, setFullProduct] = useState<Product | null>(null);
+  const [contentError, setContentError] = useState("");
+  const [sections, setSections] = useState<ProductSection[]>([]);
+  const [specifications, setSpecifications] = useState<ProductKeyValue[]>([]);
+  const contentReady = mode === "create" || fullProduct !== null;
 
   const {
     register,
@@ -68,36 +90,82 @@ export default function ProductFormModal({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
-    if (mode === "edit" && product) {
-      reset({
-        name: product.name,
-        description: product.description,
-        botanicalName: product.botanicalName,
-        origin: product.origin,
-        extractionMethod: product.extractionMethod,
-        benefits: product.benefits.join("\n"),
-        uses: product.uses.join("\n"),
-        featured: product.featured,
-        category: product.category?.id ?? "",
-        metaTitle: product.metaTitle,
-        metaDescription: product.metaDescription,
-        metaKeywords: product.metaKeywords,
-        isActive: product.isActive,
+    if (!open || mode !== "edit" || !product) {
+      setFullProduct(null);
+      setContentError("");
+      return;
+    }
+    let cancelled = false;
+    setFullProduct(null);
+    setContentError("");
+    productService
+      .getById(product.id)
+      .then((data) => {
+        if (!cancelled) setFullProduct(data.product);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setContentError(
+            error instanceof Error ? error.message : "Failed to load product",
+          );
+        }
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, mode, product]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (mode === "edit") {
+      if (!fullProduct) return;
+      reset({
+        name: fullProduct.name,
+        description: fullProduct.description,
+        botanicalName: fullProduct.botanicalName,
+        origin: fullProduct.origin,
+        extractionMethod: fullProduct.extractionMethod,
+        benefits: fullProduct.benefits.join("\n"),
+        uses: fullProduct.uses.join("\n"),
+        featured: fullProduct.featured,
+        category: fullProduct.category?.id ?? "",
+        metaTitle: fullProduct.metaTitle,
+        metaDescription: fullProduct.metaDescription,
+        metaKeywords: fullProduct.metaKeywords,
+        isActive: fullProduct.isActive,
+        productCode: fullProduct.productCode ?? "",
+        overview: fullProduct.overview ?? "",
+        blendsWith: fullProduct.blendsWith ?? "",
+        history: fullProduct.history ?? "",
+        storage: fullProduct.storage ?? "",
+        precautions: fullProduct.precautions ?? "",
+        faqs: fullProduct.faqs ?? "",
+        specifications: [],
+        sections: [],
+      });
+      setSections(fullProduct.sections ?? []);
+      setSpecifications(fullProduct.specifications ?? []);
     } else {
       reset(defaultProductFormValues);
+      setSections([]);
+      setSpecifications([]);
     }
     imageFilesRef.current = [];
     removedImageIdsRef.current = [];
-  }, [open, mode, product, reset]);
+    imageOrderRef.current = [];
+  }, [open, mode, fullProduct, reset]);
 
-  const handleImagesChange = useCallback((files: File[], removedIds: string[]) => {
-    imageFilesRef.current = files;
-    removedImageIdsRef.current = removedIds;
-  }, []);
+  const handleImagesChange = useCallback(
+    (files: File[], removedIds: string[], order: string[]) => {
+      imageFilesRef.current = files;
+      removedImageIdsRef.current = removedIds;
+      imageOrderRef.current = order;
+    },
+    [],
+  );
 
-  const existingImages = mode === "edit" && product ? normalizeProductImages(product.images) : [];
+  const existingImages =
+    mode === "edit" && fullProduct ? normalizeProductImages(fullProduct.images) : [];
 
   return (
     <AdminModal
@@ -107,9 +175,29 @@ export default function ProductFormModal({
       onClose={onClose}
       size="xl"
     >
+      {mode === "edit" && !contentReady && (
+        <p
+          role="status"
+          className={`mb-4 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+            contentError
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)]"
+          }`}
+        >
+          {!contentError && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+          {contentError
+            ? `Could not load the full product (${contentError}). Close and reopen to retry — saving is disabled so existing content is never overwritten.`
+            : "Loading product content…"}
+        </p>
+      )}
       <form
         onSubmit={handleSubmit(async (values) => {
-          await onSubmit(values, imageFilesRef.current, removedImageIdsRef.current);
+          await onSubmit(
+            { ...values, sections, specifications },
+            imageFilesRef.current,
+            removedImageIdsRef.current,
+            imageOrderRef.current,
+          );
         })}
         className="space-y-6"
       >
@@ -184,7 +272,7 @@ export default function ProductFormModal({
                 Description
                 {optionalBadge}
               </label>
-              <textarea rows={3} placeholder="Describe the product…" className="admin-input resize-none" {...register("description")} />
+              <textarea rows={6} placeholder="Describe the product…" className="admin-input resize-y" {...register("description")} />
             </div>
           </div>
         </div>
@@ -243,6 +331,83 @@ export default function ProductFormModal({
             disabled={isSubmitting}
           />
         </div>
+
+        {/* ── Detailed content ── */}
+        <div>
+          <p className={sectionHeadingClass}>
+            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+            Detailed content (Overview tab)
+          </p>
+          <p className="mb-3 text-xs text-[var(--text-muted)]">
+            Build the product page&apos;s Overview tab from headings, paragraphs,
+            bullet lists and key/value tables, in the order shown here. When
+            sections are added they replace the automatic specification table;
+            the additional information below is still shown after them when
+            filled in.
+          </p>
+          <SectionsEditor
+            sections={sections}
+            onChange={setSections}
+            disabled={isSubmitting}
+          />
+        </div>
+
+        {/* ── Additional information ── */}
+        <details className="group rounded-xl border border-[var(--border)] px-4 py-3">
+          <summary className="cursor-pointer select-none text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Additional product information (optional)
+          </summary>
+          <p className="mt-2 text-xs text-[var(--text-muted)]">
+            Shown in the Overview tab after the detailed content. Leave blank
+            what you don&apos;t need — avoid repeating text already entered in
+            the sections above.
+          </p>
+          <div className="mt-4 space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className={labelClass}>Product code {optionalBadge}</label>
+                <input className="admin-input" placeholder="e.g. NNI-ALM-01" {...register("productCode")} />
+              </div>
+              <div>
+                <label className={labelClass}>Blends well with {optionalBadge}</label>
+                <input className="admin-input" placeholder="e.g. Lavender, Rose, Sandalwood" {...register("blendsWith")} />
+              </div>
+            </div>
+            <div>
+              <label className={labelClass}>Overview introduction {optionalBadge}</label>
+              <textarea rows={3} className="admin-input resize-y" placeholder="Short introduction shown at the top of the Overview tab" {...register("overview")} />
+            </div>
+            <div>
+              <label className={labelClass}>History {optionalBadge}</label>
+              <textarea rows={3} className="admin-input resize-y" {...register("history")} />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className={labelClass}>Storage {optionalBadge}</label>
+                <textarea rows={3} className="admin-input resize-y" {...register("storage")} />
+              </div>
+              <div>
+                <label className={labelClass}>Precautions {optionalBadge}</label>
+                <textarea rows={3} className="admin-input resize-y" {...register("precautions")} />
+              </div>
+            </div>
+            <div>
+              <label className={labelClass}>FAQs {optionalBadge}</label>
+              <textarea rows={4} className="admin-input resize-y"
+                placeholder={"Question 1: …? Answer: …\nQuestion 2: …? Answer: …"} {...register("faqs")} />
+            </div>
+            <div>
+              <label className={labelClass}>Specifications {optionalBadge}</label>
+              <KeyValueRows
+                rows={specifications}
+                onChange={setSpecifications}
+                disabled={isSubmitting}
+                labelPlaceholder="e.g. Specific Gravity"
+                addLabel="Add specification"
+              />
+            </div>
+          </div>
+        </details>
 
         {/* ── SEO ── */}
         <div>
@@ -307,7 +472,7 @@ export default function ProductFormModal({
           </button>
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || !contentReady}
             className="admin-btn-primary inline-flex min-w-[130px] items-center justify-center gap-2"
           >
             {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
