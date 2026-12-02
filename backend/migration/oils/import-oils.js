@@ -22,6 +22,13 @@
 //                       this importer: fill only their EMPTY fields (description,
 //                       SEO, origin, botanical name, detailed sections, images).
 //                       Never replaces a non-empty value.
+//   --move-existing    move the EXISTING products that the Sheet's oils match
+//                       (by slug/name or --map-existing) into the Sheet's
+//                       category (organic-essential-oil / organic-carrier-oil)
+//                       when they sit in a different one. Changes ONLY the
+//                       product's category: slug, content and images are
+//                       untouched, and the old category address redirects to
+//                       the new one. The dry run lists every WOULD MOVE.
 //   --force-similar a,b create these slugs even though a look-alike product
 //                       exists (after a human reviewed the POSSIBLE DUPLICATE).
 //   --map-existing a=b  treat the Sheet oil with slug "a" as the EXISTING
@@ -102,6 +109,7 @@ export async function runImport(options, deps = {}) {
     imagesDir = null,
     commit = false,
     fillEmpty = false,
+    moveExisting = false,
     forceSimilar = [],
     mapExisting = {},
     confirmDb = null,
@@ -120,6 +128,8 @@ export async function runImport(options, deps = {}) {
     unchanged: [],
     conflicts: [],
     wouldFill: [],
+    wouldMove: [],
+    moved: [],
     filled: [],
     pending: [],
     nameOnly: [],
@@ -175,8 +185,13 @@ export async function runImport(options, deps = {}) {
   if (dbReady) {
     for (const t of ["Organic Essential Oils", "Organic Carrier Oils"]) {
       const slug = TABS[t].categorySlug;
-      categories[slug] = await Category.findOne({ slug }).select("_id name");
+      categories[slug] = await Category.findOne({ slug }).select("_id name slug");
     }
+  }
+  // id -> { name, slug } for readable "from category" messages
+  const catById = {};
+  if (dbReady) {
+    for (const c of await Category.find({}).select("name slug").lean()) catById[String(c._id)] = c;
   }
 
   // ---- classify records ----
@@ -309,6 +324,15 @@ export async function runImport(options, deps = {}) {
     report.conflicts.push(
       `${name}: already exists as "${existing.name}" (/${existing.slug}.html) — NOT overwritten; existing values kept: ${differs.join(", ") || "none"}; empty fields that --fill-empty could add: ${empty.join(", ") || "none"}`,
     );
+    const targetCategory = categories[w.categorySlug];
+    if (moveExisting && targetCategory && String(existing.category) !== String(targetCategory._id)) {
+      const from = catById[String(existing.category)];
+      w.move = true;
+      w.existing = existing;
+      report.wouldMove.push(
+        `${name} → existing "${existing.name}" (/${existing.slug}.html): ${from ? `${from.name} (${from.slug})` : "no category"} → ${targetCategory.name} (${targetCategory.slug})`,
+      );
+    }
     if (fillEmpty) {
       if (empty.length) w.action = "fill"; // nothing empty -> nothing to write
       w.existing = existing;
@@ -323,6 +347,7 @@ export async function runImport(options, deps = {}) {
     wouldCreate: report.create.length,
     conflicts: report.conflicts.length,
     unchanged: report.unchanged.length,
+    wouldMove: report.wouldMove.length,
     pendingNoContent: report.pending.length,
     nameOnlyRows: report.nameOnly.length,
     problems: report.problems.length,
@@ -336,8 +361,8 @@ export async function runImport(options, deps = {}) {
   }
 
   // Nothing to write (idempotent re-run): no backup needed.
-  if (!work.some((x) => x.action)) {
-    report.summary.created = report.summary.updated = report.summary.filled = report.summary.failed = 0;
+  if (!work.some((x) => x.action || x.move)) {
+    report.summary.created = report.summary.updated = report.summary.filled = report.summary.moved = report.summary.failed = 0;
     return report;
   }
 
@@ -370,7 +395,7 @@ export async function runImport(options, deps = {}) {
     return out;
   };
 
-  for (const w of work.filter((x) => x.action)) {
+  for (const w of work.filter((x) => x.action || x.move)) {
     try {
       const contentImport = {
         source: "google-doc",
@@ -396,26 +421,40 @@ export async function runImport(options, deps = {}) {
         await w.existing.save();
         report.updated.push(w.name);
         log(`updated ${w.name}`);
-      } else if (w.action === "fill") {
+      } else if (w.action === "fill" || w.move) {
         const p = w.existing;
         const filled = [];
-        for (const f of ["description", "metaTitle", "metaDescription", "origin", "botanicalName"]) {
-          if (!p[f] && w.payload[f]) {
-            p[f] = w.payload[f];
-            filled.push(f);
+        if (w.action === "fill") {
+          for (const f of ["description", "metaTitle", "metaDescription", "origin", "botanicalName"]) {
+            if (!p[f] && w.payload[f]) {
+              p[f] = w.payload[f];
+              filled.push(f);
+            }
+          }
+          if (!p.sections?.length && w.payload.sections.length) {
+            p.sections = w.payload.sections;
+            filled.push("sections");
+          }
+          if (!p.images?.length && w.missingImages.length === 0) {
+            p.images = await uploadAll(w);
+            filled.push("images");
           }
         }
-        if (!p.sections?.length && w.payload.sections.length) {
-          p.sections = w.payload.sections;
-          filled.push("sections");
+        let movedNote = null;
+        if (w.move) {
+          const from = catById[String(p.category)];
+          p.category = categories[w.categorySlug]._id;
+          movedNote = `${w.name} → "${p.name}": ${from ? from.slug : "no category"} → ${w.categorySlug}`;
         }
-        if (!p.images?.length && w.missingImages.length === 0) {
-          p.images = await uploadAll(w);
-          filled.push("images");
+        if (filled.length || w.move) await p.save();
+        if (w.action === "fill") {
+          report.filled.push(`${w.name} → "${p.name}": ${filled.join(", ") || "nothing empty"}`);
+          log(`filled ${p.name}: ${filled.join(", ") || "nothing"}`);
         }
-        if (filled.length) await p.save();
-        report.filled.push(`${w.name} → "${p.name}": ${filled.join(", ") || "nothing empty"}`);
-        log(`filled ${p.name}: ${filled.join(", ") || "nothing"}`);
+        if (movedNote) {
+          report.moved.push(movedNote);
+          log(`moved ${movedNote}`);
+        }
       }
     } catch (err) {
       report.failures.push(`${w.name}: ${err.message}`);
@@ -431,6 +470,7 @@ export async function runImport(options, deps = {}) {
   report.summary.created = report.created.length;
   report.summary.updated = report.updated.length;
   report.summary.filled = report.filled.length;
+  report.summary.moved = report.moved.length;
   report.summary.failed = report.failures.length;
   return report;
 }
@@ -450,6 +490,7 @@ function printReport(report) {
   print("UNCHANGED (previous import, identical)", report.unchanged);
   print("CONFLICTS — existing products are NOT overwritten", report.conflicts);
   print("WOULD FILL EMPTY FIELDS (--fill-empty)", report.wouldFill);
+  print("WOULD MOVE EXISTING PRODUCTS TO THE SHEET'S CATEGORY (--move-existing)", report.wouldMove);
   print("PENDING — no readable client content / not imported", report.pending);
   const inDb = report.nameOnly.filter((n) => n.inDatabase);
   const notInDb = report.nameOnly.filter((n) => n.inDatabase === false);
@@ -467,6 +508,7 @@ function printReport(report) {
     print("CREATED", report.created);
     print("UPDATED", report.updated);
     print("FILLED", report.filled);
+    print("MOVED (category only)", report.moved);
     print("FAILED", report.failures);
     console.log(`\nBackup: ${report.backup}`);
   } else {
@@ -486,6 +528,7 @@ async function cli() {
     imagesDir: argAt("--images-dir") ? path.resolve(argAt("--images-dir")) : null,
     commit: argv.includes("--commit"),
     fillEmpty: argv.includes("--fill-empty"),
+    moveExisting: argv.includes("--move-existing"),
     forceSimilar: String(argAt("--force-similar") || "").split(",").filter(Boolean),
     mapExisting: Object.fromEntries(
       String(argAt("--map-existing") || "")

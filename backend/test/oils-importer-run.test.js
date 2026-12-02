@@ -269,3 +269,63 @@ test("a wrong images folder gives one clear PROBLEM naming what it found (and bl
   assert.match(r.problems[0], /no "Organic Essential Oils" image folder found.*Holiday Photos/);
   await assert.rejects(() => runImport({ ...base(), imagesDir: wrong, commit: true, confirmDb: "nni_test" }, deps()), /No image folders found|Refusing to write/);
 });
+
+test("--move-existing: dry run lists moves, commit changes ONLY the category, re-run is a no-op", async () => {
+  const db = setup();
+  const other = db.add(Category, { name: "Pure and Natural Essential Oils", slug: "pure-and-natural-essential-oils", isActive: true });
+  const otherCarrier = db.add(Category, { name: "Carrier Oils", slug: "carrier-oils", isActive: true });
+  const [essential, carrier] = db.all(Category);
+  const garlic = db.add(Product, {
+    name: "Garlic Essential Oil", slug: "garlic-oil", category: other._id,
+    description: "Owner description", metaTitle: "Owner title", images: [{ public_id: "g1", url: "https://x/g" }],
+  });
+  const sweet = db.add(Product, { name: "Organic Sweet Almond Oil", slug: "organic-sweet-almond-oil", category: otherCarrier._id, description: "Sweet" });
+  const already = db.add(Product, { name: "Nutmeg Essential Oil", slug: "nutmeg-oil", category: essential._id });
+  const unrelated = db.add(Product, { name: "Rose Absolute", slug: "rose-absolute", category: other._id });
+  const opts = { ...base(), fillEmpty: true, moveExisting: true, mapExisting: { "almond-oil": "organic-sweet-almond-oil" } };
+
+  // dry run: lists the moves, changes nothing
+  const dry = await runImport(opts, deps());
+  assert.equal(dry.wouldMove.length, 2);
+  assert.ok(dry.wouldMove.some((l) => /Garlic Essential Oil.*Pure and Natural Essential Oils \(pure-and-natural-essential-oils\) → Organic Essential Oil/.test(l)));
+  assert.ok(dry.wouldMove.some((l) => /Organic Sweet Almond Oil.*Carrier Oils \(carrier-oils\) → Organic Carrier Oil/.test(l)));
+  assert.ok(!dry.wouldMove.some((l) => /Nutmeg/.test(l)), "already in the right category: not listed");
+  assert.equal(String(garlic.category), String(other._id), "dry run must not move anything");
+
+  // commit
+  const r = await runImport({ ...opts, commit: true, confirmDb: "nni_test" }, deps());
+  assert.equal(r.moved.length, 2);
+  assert.equal(String(garlic.category), String(essential._id));
+  assert.equal(String(sweet.category), String(carrier._id));
+  // everything else about the product is untouched
+  assert.equal(garlic.slug, "garlic-oil");
+  assert.equal(garlic.name, "Garlic Essential Oil");
+  assert.equal(garlic.description, "Owner description");
+  assert.deepEqual(garlic.images.map((i) => i.public_id), ["g1"]);
+  assert.ok(garlic.sections.length >= 3, "fill-empty still added the client's sections");
+  // unrelated product and the already-correct one are not touched
+  assert.equal(String(unrelated.category), String(other._id));
+  assert.equal(String(already.category), String(essential._id));
+
+  // idempotent
+  const r2 = await runImport({ ...opts, commit: true, confirmDb: "nni_test" }, deps());
+  assert.equal(r2.moved.length, 0);
+  assert.equal(r2.wouldMove.length, 0);
+  assert.equal(r2.backup, null);
+});
+
+test("without --move-existing nothing is moved; --move-existing works without --fill-empty", async () => {
+  const db = setup();
+  const other = db.add(Category, { name: "Pure and Natural Essential Oils", slug: "pure-and-natural-essential-oils", isActive: true });
+  const essential = db.all(Category)[0];
+  const garlic = db.add(Product, { name: "Garlic Essential Oil", slug: "garlic-oil", category: other._id, description: "Mine" });
+  const r = await runImport({ ...base(), commit: true, confirmDb: "nni_test" }, deps());
+  assert.equal(r.wouldMove.length, 0);
+  assert.equal(String(garlic.category), String(other._id));
+
+  const r2 = await runImport({ ...base(), moveExisting: true, commit: true, confirmDb: "nni_test" }, deps());
+  assert.equal(r2.moved.length, 1);
+  assert.equal(String(garlic.category), String(essential._id));
+  assert.equal(garlic.sections.length, 0, "move only: no content added without --fill-empty");
+  assert.equal(garlic.description, "Mine");
+});
