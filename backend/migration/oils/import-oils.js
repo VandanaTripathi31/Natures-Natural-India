@@ -154,6 +154,18 @@ export async function runImport(options, deps = {}) {
 
   const imageIndex = {};
   for (const tab of Object.keys(TABS)) imageIndex[tab] = indexImages(fs, path, imagesDir, tab);
+  if (imagesDir && fs.existsSync(imagesDir)) {
+    for (const tab of ["Organic Essential Oils", "Organic Carrier Oils"]) {
+      if (imageIndex[tab].size === 0) {
+        const top = fs.readdirSync(imagesDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+        report.problems.push(
+          `no "${TABS[tab].imageFolder}" image folder found under ${imagesDir} (searched 4 levels deep). Folders directly inside it: ${top.join(", ") || "(none)"}`,
+        );
+      }
+    }
+  } else if (imagesDir) {
+    report.problems.push(`--images-dir does not exist: ${imagesDir}`);
+  }
   if (commit) {
     const found = Object.values(imageIndex).reduce((n, m) => n + m.size, 0);
     if (found === 0) throw new ImportRefusal(`No image folders found under ${imagesDir}.`);
