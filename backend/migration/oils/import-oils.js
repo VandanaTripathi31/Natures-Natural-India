@@ -29,6 +29,13 @@
 //                       product's category: slug, content and images are
 //                       untouched, and the old category address redirects to
 //                       the new one. The dry run lists every WOULD MOVE.
+//   --replace-legacy-images
+//                       for the EXISTING products the Sheet's oils match: when
+//                       ALL of a product's images still point to the old
+//                       (blocked) shop address, replace them with the client's
+//                       3 photos from the RAR archives. Products that have any
+//                       working (e.g. Cloudinary) image are left alone. The old
+//                       image list is kept in the backup.
 //   --force-similar a,b create these slugs even though a look-alike product
 //                       exists (after a human reviewed the POSSIBLE DUPLICATE).
 //   --map-existing a=b  treat the Sheet oil with slug "a" as the EXISTING
@@ -66,6 +73,7 @@ import {
   findFolder,
   hashOf,
   indexImages,
+  isLegacyImageUrl,
   key,
   slugify,
   titleCase,
@@ -110,6 +118,7 @@ export async function runImport(options, deps = {}) {
     commit = false,
     fillEmpty = false,
     moveExisting = false,
+    replaceLegacyImages = false,
     forceSimilar = [],
     mapExisting = {},
     confirmDb = null,
@@ -130,6 +139,8 @@ export async function runImport(options, deps = {}) {
     wouldFill: [],
     wouldMove: [],
     moved: [],
+    wouldReplaceImages: [],
+    replacedImages: [],
     filled: [],
     pending: [],
     nameOnly: [],
@@ -324,6 +335,19 @@ export async function runImport(options, deps = {}) {
     report.conflicts.push(
       `${name}: already exists as "${existing.name}" (/${existing.slug}.html) — NOT overwritten; existing values kept: ${differs.join(", ") || "none"}; empty fields that --fill-empty could add: ${empty.join(", ") || "none"}`,
     );
+    if (
+      replaceLegacyImages &&
+      existing.images?.length &&
+      existing.images.every((img) => isLegacyImageUrl(img.url)) &&
+      w.missingImages.length === 0 &&
+      folder
+    ) {
+      w.replaceImages = true;
+      w.existing = existing;
+      report.wouldReplaceImages.push(
+        `${name} → existing "${existing.name}" (/${existing.slug}.html): ${existing.images.length} old-shop image(s) (blocked) → the client's 3 photos`,
+      );
+    }
     const targetCategory = categories[w.categorySlug];
     if (moveExisting && targetCategory && String(existing.category) !== String(targetCategory._id)) {
       const from = catById[String(existing.category)];
@@ -348,6 +372,7 @@ export async function runImport(options, deps = {}) {
     conflicts: report.conflicts.length,
     unchanged: report.unchanged.length,
     wouldMove: report.wouldMove.length,
+    wouldReplaceImages: report.wouldReplaceImages.length,
     pendingNoContent: report.pending.length,
     nameOnlyRows: report.nameOnly.length,
     problems: report.problems.length,
@@ -361,8 +386,8 @@ export async function runImport(options, deps = {}) {
   }
 
   // Nothing to write (idempotent re-run): no backup needed.
-  if (!work.some((x) => x.action || x.move)) {
-    report.summary.created = report.summary.updated = report.summary.filled = report.summary.moved = report.summary.failed = 0;
+  if (!work.some((x) => x.action || x.move || x.replaceImages)) {
+    report.summary.created = report.summary.updated = report.summary.filled = report.summary.moved = report.summary.replacedImages = report.summary.failed = 0;
     return report;
   }
 
@@ -395,7 +420,7 @@ export async function runImport(options, deps = {}) {
     return out;
   };
 
-  for (const w of work.filter((x) => x.action || x.move)) {
+  for (const w of work.filter((x) => x.action || x.move || x.replaceImages)) {
     try {
       const contentImport = {
         source: "google-doc",
@@ -421,7 +446,7 @@ export async function runImport(options, deps = {}) {
         await w.existing.save();
         report.updated.push(w.name);
         log(`updated ${w.name}`);
-      } else if (w.action === "fill" || w.move) {
+      } else if (w.action === "fill" || w.move || w.replaceImages) {
         const p = w.existing;
         const filled = [];
         if (w.action === "fill") {
@@ -440,13 +465,19 @@ export async function runImport(options, deps = {}) {
             filled.push("images");
           }
         }
+        let replacedNote = null;
+        if (w.replaceImages && !filled.includes("images")) {
+          const before = p.images.length;
+          p.images = await uploadAll(w);
+          replacedNote = `${w.name} → "${p.name}": ${before} old-shop image(s) → 3 client photos`;
+        }
         let movedNote = null;
         if (w.move) {
           const from = catById[String(p.category)];
           p.category = categories[w.categorySlug]._id;
           movedNote = `${w.name} → "${p.name}": ${from ? from.slug : "no category"} → ${w.categorySlug}`;
         }
-        if (filled.length || w.move) await p.save();
+        if (filled.length || w.move || replacedNote) await p.save();
         if (w.action === "fill") {
           report.filled.push(`${w.name} → "${p.name}": ${filled.join(", ") || "nothing empty"}`);
           log(`filled ${p.name}: ${filled.join(", ") || "nothing"}`);
@@ -454,6 +485,10 @@ export async function runImport(options, deps = {}) {
         if (movedNote) {
           report.moved.push(movedNote);
           log(`moved ${movedNote}`);
+        }
+        if (replacedNote) {
+          report.replacedImages.push(replacedNote);
+          log(`replaced images: ${replacedNote}`);
         }
       }
     } catch (err) {
@@ -471,6 +506,7 @@ export async function runImport(options, deps = {}) {
   report.summary.updated = report.updated.length;
   report.summary.filled = report.filled.length;
   report.summary.moved = report.moved.length;
+  report.summary.replacedImages = report.replacedImages.length;
   report.summary.failed = report.failures.length;
   return report;
 }
@@ -491,6 +527,7 @@ function printReport(report) {
   print("CONFLICTS — existing products are NOT overwritten", report.conflicts);
   print("WOULD FILL EMPTY FIELDS (--fill-empty)", report.wouldFill);
   print("WOULD MOVE EXISTING PRODUCTS TO THE SHEET'S CATEGORY (--move-existing)", report.wouldMove);
+  print("WOULD REPLACE BROKEN OLD-SHOP IMAGES WITH THE CLIENT'S PHOTOS (--replace-legacy-images)", report.wouldReplaceImages);
   print("PENDING — no readable client content / not imported", report.pending);
   const inDb = report.nameOnly.filter((n) => n.inDatabase);
   const notInDb = report.nameOnly.filter((n) => n.inDatabase === false);
@@ -509,6 +546,7 @@ function printReport(report) {
     print("UPDATED", report.updated);
     print("FILLED", report.filled);
     print("MOVED (category only)", report.moved);
+    print("IMAGES REPLACED", report.replacedImages);
     print("FAILED", report.failures);
     console.log(`\nBackup: ${report.backup}`);
   } else {
@@ -529,6 +567,7 @@ async function cli() {
     commit: argv.includes("--commit"),
     fillEmpty: argv.includes("--fill-empty"),
     moveExisting: argv.includes("--move-existing"),
+    replaceLegacyImages: argv.includes("--replace-legacy-images"),
     forceSimilar: String(argAt("--force-similar") || "").split(",").filter(Boolean),
     mapExisting: Object.fromEntries(
       String(argAt("--map-existing") || "")

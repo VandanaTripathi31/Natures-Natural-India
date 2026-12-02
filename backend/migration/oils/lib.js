@@ -164,3 +164,19 @@ export function findFolder(index, name) {
   }
   return null;
 }
+
+// True for an image URL on the OLD Magento shop host (or a bare relative path
+// left over from that migration). That host now answers 403 to every request,
+// so the website falls back to its placeholder photo for such images. Mirrors
+// isLegacyMediaUrl() in frontend/src/lib/image-url.js.
+export function isLegacyImageUrl(value) {
+  const url = typeof value === "string" ? value.trim() : "";
+  if (!url) return false;
+  if (!/^(https?:)?\/\//i.test(url)) return true; // relative path: resolved against the legacy host
+  try {
+    const host = new URL(url.startsWith("//") ? `https:${url}` : url).hostname;
+    return host === "naturesnaturalindia.com" || host.endsWith(".naturesnaturalindia.com");
+  } catch {
+    return false;
+  }
+}
