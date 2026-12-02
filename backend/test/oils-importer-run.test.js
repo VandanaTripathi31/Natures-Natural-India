@@ -1,0 +1,248 @@
+// Tests the importer's full commit path against the in-memory database:
+// safety refusals, creation, idempotency, conflicts, --fill-empty, protection
+// of admin edits, Cloudinary reuse and failure handling.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import mongoose from "mongoose";
+import Product from "../src/models/Product.js";
+import Category from "../src/models/Category.js";
+import { ImportRefusal, runImport } from "../migration/oils/import-oils.js";
+import { TABS, slugify, titleCase } from "../migration/oils/lib.js";
+import { installFakeDb } from "./support/fakeDb.js";
+
+const records = JSON.parse(
+  fs.readFileSync(new URL("../migration/oils/content.json", import.meta.url), "utf8"),
+);
+
+// Synthetic image folders mirroring the extracted RARs (incl. the archive's
+// quirks: "Rosehip Seed Oi" folder, "Frangipani Oil -1.jpeg" names, plus the
+// Cade Oil / Agarwood Oil folders that have images but no importable content).
+function makeImagesDir() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "oilimgs-"));
+  const add = (tab, folder, base) => {
+    const dir = path.join(root, TABS[tab].imageFolder, folder);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const n of [1, 2, 3]) fs.writeFileSync(path.join(dir, `${base}${n === 1 && base.endsWith(" ") ? "-" : "-"}${n}.jpeg`), "x");
+  };
+  for (const r of records.filter((x) => x.docId)) {
+    const name = titleCase(r.sheetName);
+    if (name === "Rosehip Seed Oil") add(r.tab, "Rosehip Seed Oi", name);
+    else if (name === "Frangipani Oil") add(r.tab, name, name + " ");
+    else add(r.tab, name, name);
+  }
+  add("Organic Essential Oils", "Agarwood Oil", "Agarwood Oil");
+  return root;
+}
+const IMAGES = makeImagesDir();
+
+function fakeCloudinary({ existing = [], failFor = [] } = {}) {
+  const uploads = [];
+  return {
+    uploads,
+    api: {
+      resource: async (id) => {
+        if (existing.includes(id)) return { public_id: id, secure_url: `https://cdn.test/${id}` };
+        throw { http_code: 404 };
+      },
+    },
+    uploader: {
+      upload: async (file, opts) => {
+        const id = `${opts.folder}/${opts.public_id}`;
+        if (failFor.some((s) => id.includes(s))) throw new Error("upload exploded");
+        uploads.push(id);
+        return { public_id: id, secure_url: `https://cdn.test/${id}` };
+      },
+    },
+  };
+}
+
+function setup({ withCategories = true } = {}) {
+  const db = installFakeDb({ models: [Product, Category] });
+  if (withCategories) {
+    db.add(Category, { name: "Organic Essential Oil", slug: "organic-essential-oil", isActive: true });
+    db.add(Category, { name: "Organic Carrier Oil", slug: "organic-carrier-oil", isActive: true });
+  }
+  return db;
+}
+
+const base = () => ({
+  records,
+  imagesDir: IMAGES,
+  backupDir: fs.mkdtempSync(path.join(os.tmpdir(), "oilbk-")),
+});
+const deps = (extra = {}) => ({ Product, Category, dbName: "nni_test", cloudinary: fakeCloudinary(), ...extra });
+
+test("dry run: 38 to create, 54 name-only rows, Cade + Agarwood pending, nothing written", async () => {
+  const db = setup();
+  const report = await runImport(base(), deps());
+  assert.equal(report.create.length, 38);
+  assert.equal(report.nameOnly.length, 54);
+  assert.deepEqual(report.problems, []);
+  assert.equal(report.pending.length, 2);
+  assert.ok(report.pending.some((p) => p.startsWith("Cade Oil")));
+  assert.ok(report.pending.some((p) => p.startsWith("Agarwood Oil")));
+  assert.equal(db.all(Product).length, 0);
+});
+
+test("name-only rows report whether they already exist in the database", async () => {
+  const db = setup();
+  const cat = db.all(Category)[0]._id;
+  db.add(Product, { name: "Aloe Vera", slug: "aloe-vera", category: cat });
+  const report = await runImport(base(), deps());
+  const aloe = report.nameOnly.find((n) => n.name === "Aloe Vera");
+  const ashoka = report.nameOnly.find((n) => n.name === "Ashoka Oil");
+  assert.ok(aloe.inDatabase);
+  assert.equal(ashoka.inDatabase, false);
+});
+
+test("commit is refused without images dir, db confirmation, or on mismatch (nothing written)", async () => {
+  const db = setup();
+  await assert.rejects(() => runImport({ ...base(), imagesDir: null, commit: true, confirmDb: "nni_test" }, deps()), ImportRefusal);
+  await assert.rejects(() => runImport({ ...base(), commit: true }, deps()), /--confirm-db nni_test/);
+  await assert.rejects(() => runImport({ ...base(), commit: true, confirmDb: "production" }, deps()), /does not match/);
+  await assert.rejects(() => runImport({ ...base(), commit: true, confirmDb: "nni_test" }, { Product: null, Category: null }), /database connection/);
+  assert.equal(db.all(Product).length, 0);
+});
+
+test("commit is refused when the report has PROBLEMS (missing category) and writes nothing", async () => {
+  const db = setup({ withCategories: false });
+  await assert.rejects(() => runImport({ ...base(), commit: true, confirmDb: "nni_test" }, deps()), /not found in database/);
+  assert.equal(db.all(Product).length, 0);
+});
+
+test("commit creates 38 products with 3 ordered images, then a re-run is idempotent", async () => {
+  const db = setup();
+  const cloud = fakeCloudinary();
+  const opts = { ...base(), commit: true, confirmDb: "nni_test" };
+  const r1 = await runImport(opts, deps({ cloudinary: cloud }));
+  assert.equal(r1.created.length, 38);
+  assert.deepEqual(r1.failures, []);
+  assert.equal(cloud.uploads.length, 114);
+  assert.ok(fs.existsSync(r1.backup));
+  const products = db.all(Product);
+  assert.equal(products.length, 38);
+  const almond = products.find((p) => p.slug === "almond-oil");
+  assert.deepEqual(almond.images.map((i) => i.public_id), [
+    "naturesnational/oils/almond-oil-1", "naturesnational/oils/almond-oil-2", "naturesnational/oils/almond-oil-3",
+  ]);
+  assert.equal(almond.contentImport.source, "google-doc");
+  const cats = Object.fromEntries(db.all(Category).map((c) => [String(c._id), c.slug]));
+  assert.equal(products.filter((p) => cats[String(p.category)] === "organic-essential-oil").length, 23);
+  assert.equal(products.filter((p) => cats[String(p.category)] === "organic-carrier-oil").length, 15);
+  assert.equal(new Set(products.map((p) => p.slug)).size, 38);
+
+  // second run: nothing new, no uploads, nothing duplicated
+  const cloud2 = fakeCloudinary();
+  const r2 = await runImport(opts, deps({ cloudinary: cloud2 }));
+  assert.equal(r2.created.length, 0);
+  assert.equal(r2.unchanged.length, 38);
+  assert.equal(r2.backup, null, "a no-op re-run must not write another backup");
+  assert.equal(cloud2.uploads.length, 0);
+  assert.equal(db.all(Product).length, 38);
+});
+
+test("a product edited in the admin after import is protected from re-import", async () => {
+  const db = setup();
+  const opts = { ...base(), commit: true, confirmDb: "nni_test" };
+  await runImport(opts, deps());
+  const garlic = db.all(Product).find((p) => p.slug === "garlic-oil");
+  garlic.description = "Rewritten by the owner in the admin panel";
+  const r = await runImport(opts, deps());
+  assert.ok(r.conflicts.some((c) => c.startsWith("Garlic Oil") && /edited in the admin/.test(c)));
+  assert.equal(garlic.description, "Rewritten by the owner in the admin panel");
+  assert.equal(r.unchanged.length, 37);
+});
+
+test("existing products are never overwritten; look-alikes are not duplicated", async () => {
+  const db = setup();
+  const cat = db.all(Category)[0]._id;
+  const carrier = db.all(Category)[1]._id;
+  const ginger = db.add(Product, {
+    name: "Ginger Root Essential Oil (Fresh)", slug: "ginger-oil", category: cat,
+    description: "Owner description", metaTitle: "Owner title", images: [{ public_id: "o1", url: "https://x/1" }],
+  });
+  db.add(Product, { name: "Organic Sweet Almond Oil", slug: "organic-sweet-almond-oil", category: carrier });
+  const opts = { ...base(), commit: true, confirmDb: "nni_test" };
+  const r = await runImport(opts, deps());
+  assert.ok(r.conflicts.some((c) => c.startsWith("Ginger Oil") && /NOT overwritten/.test(c)));
+  assert.ok(r.conflicts.some((c) => c.startsWith("Almond Oil") && /POSSIBLE DUPLICATE/.test(c)));
+  assert.equal(ginger.description, "Owner description");
+  assert.deepEqual(ginger.images.map((i) => i.public_id), ["o1"]);
+  assert.equal(ginger.sections.length, 0);
+  assert.ok(!db.all(Product).some((p) => p.slug === "almond-oil"));
+  assert.equal(db.all(Product).length, 2 + 36); // 38 minus ginger & almond
+
+  // after review, the look-alike can be created explicitly
+  const r2 = await runImport({ ...opts, forceSimilar: ["almond-oil"] }, deps());
+  assert.ok(db.all(Product).some((p) => p.slug === "almond-oil"));
+  assert.equal(r2.created.length, 1);
+});
+
+test("--fill-empty adds sections/images to existing products but keeps non-empty values", async () => {
+  const db = setup();
+  const cat = db.all(Category)[0]._id;
+  const ginger = db.add(Product, {
+    name: "Ginger Root Essential Oil (Fresh)", slug: "ginger-oil", category: cat,
+    description: "Owner description", images: [{ public_id: "o1", url: "https://x/1" }],
+  });
+  const bare = db.add(Product, { name: "Sage Oil", slug: "sage-oil", category: cat });
+  const dry = await runImport({ ...base(), fillEmpty: true }, deps());
+  assert.ok(dry.wouldFill.some((l) => l.startsWith("Ginger Oil") && /sections/.test(l)));
+  assert.equal(ginger.sections.length, 0, "dry run must not change anything");
+
+  const r = await runImport({ ...base(), fillEmpty: true, commit: true, confirmDb: "nni_test" }, deps());
+  assert.ok(ginger.sections.length >= 3);
+  assert.equal(ginger.description, "Owner description");
+  assert.deepEqual(ginger.images.map((i) => i.public_id), ["o1"]);
+  assert.ok(bare.description.length > 100 && bare.images.length === 3 && bare.sections.length >= 3);
+  assert.equal(r.filled.length, 2);
+  // idempotent
+  const r2 = await runImport({ ...base(), fillEmpty: true, commit: true, confirmDb: "nni_test" }, deps());
+  assert.deepEqual(r2.filled, [], "nothing left to fill on a re-run");
+  assert.equal(r2.backup, null, "a no-op fill re-run must not write a backup");
+});
+
+test("Cloudinary assets that already exist are reused, not re-uploaded", async () => {
+  setup();
+  const cloud = fakeCloudinary({ existing: ["naturesnational/oils/garlic-oil-1", "naturesnational/oils/garlic-oil-2", "naturesnational/oils/garlic-oil-3"] });
+  const r = await runImport({ ...base(), commit: true, confirmDb: "nni_test" }, deps({ cloudinary: cloud }));
+  assert.equal(r.created.length, 38);
+  assert.equal(cloud.uploads.length, 111);
+  assert.ok(!cloud.uploads.some((u) => u.includes("garlic-oil")));
+});
+
+test("an upload failure skips only that product and is reported", async () => {
+  const db = setup();
+  const cloud = fakeCloudinary({ failFor: ["corn-oil-2"] });
+  const r = await runImport({ ...base(), commit: true, confirmDb: "nni_test" }, deps({ cloudinary: cloud }));
+  assert.equal(r.created.length, 37);
+  assert.equal(r.failures.length, 1);
+  assert.match(r.failures[0], /Corn Oil: upload exploded/);
+  assert.ok(!db.all(Product).some((p) => p.slug === "corn-oil"));
+  // re-run retries only the failed one
+  const r2 = await runImport({ ...base(), commit: true, confirmDb: "nni_test" }, deps());
+  assert.equal(r2.created.length, 1);
+  assert.equal(db.all(Product).length, 38);
+});
+
+test("--map-existing maps a Sheet oil onto an existing product (no duplicate, nothing overwritten)", async () => {
+  const db = setup();
+  const carrier = db.all(Category)[1]._id;
+  const sweet = db.add(Product, {
+    name: "Organic Sweet Almond Oil", slug: "organic-sweet-almond-oil", category: carrier,
+    description: "Owner text", images: [{ public_id: "a1", url: "https://x/a" }],
+  });
+  const opts = { ...base(), fillEmpty: true, commit: true, confirmDb: "nni_test", mapExisting: { "almond-oil": "organic-sweet-almond-oil" } };
+  const r = await runImport(opts, deps());
+  assert.ok(!db.all(Product).some((p) => p.slug === "almond-oil"), "no duplicate almond-oil product");
+  assert.equal(sweet.description, "Owner text");
+  assert.deepEqual(sweet.images.map((i) => i.public_id), ["a1"]);
+  assert.ok(sweet.sections.length >= 3, "client sections added to the existing product");
+  assert.ok(r.filled.some((f) => f.startsWith("Almond Oil → \"Organic Sweet Almond Oil\"")));
+  // a wrong target is reported, not guessed
+  const bad = await runImport({ ...base(), mapExisting: { "almond-oil": "does-not-exist" } }, deps());
+  assert.ok(bad.problems.some((p) => /does not exist/.test(p)));
+});

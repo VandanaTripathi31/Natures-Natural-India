@@ -63,3 +63,60 @@ export const hashOf = (payload) =>
     .createHash("sha1")
     .update(JSON.stringify(canonical(payload)))
     .digest("hex");
+
+// Sheet tab -> existing category slug + the extracted-RAR folder holding its
+// images (null = no images supplied for that tab).
+export const TABS = {
+  "Organic Essential Oils": {
+    categorySlug: "organic-essential-oil",
+    imageFolder: "Organic Essential Oils",
+  },
+  "Organic Carrier Oils": {
+    categorySlug: "organic-carrier-oil",
+    imageFolder: "Organic Carrier Oils",
+  },
+  // Name-only tabs (no content documents, no images yet): reported, never
+  // imported. Slugs are the existing categories on the live site.
+  "Ayurvedic Herbal Oils": {
+    categorySlug: "ayurvedic-herbal-oil",
+    imageFolder: null,
+  },
+  "Liquid Herbal Extracts": {
+    categorySlug: "liquid-herbals-extracts",
+    imageFolder: null,
+  },
+};
+
+export const CLOUDINARY_FOLDER = "naturesnational/oils";
+const IMG_RE = /^(.*?)\s*-\s*(\d)\.(jpe?g|png|webp)$/i;
+
+// Scans <imagesDir>/<tab image folder>/<oil>/<Oil Name>-N.jpeg
+// -> Map(normalizedFolderName -> { folder, files: { "1": path, ... } })
+export function indexImages(fs, path, imagesDir, tab) {
+  const index = new Map();
+  const sub = TABS[tab]?.imageFolder;
+  if (!imagesDir || !sub) return index;
+  const base = path.join(imagesDir, sub);
+  if (!fs.existsSync(base)) return index;
+  for (const dir of fs.readdirSync(base, { withFileTypes: true })) {
+    if (!dir.isDirectory()) continue;
+    const files = {};
+    for (const f of fs.readdirSync(path.join(base, dir.name))) {
+      const m = f.match(IMG_RE);
+      if (m) files[m[2]] = path.join(base, dir.name, f);
+    }
+    index.set(key(dir.name), { folder: dir.name, files });
+  }
+  return index;
+}
+
+// Match a record's name to an image folder. Tolerates the archive's typo'd
+// folder "Rosehip Seed Oi" (one trailing character short).
+export function findFolder(index, name) {
+  const k = key(name);
+  if (index.has(k)) return index.get(k);
+  for (const [fk, v] of index) {
+    if (k.startsWith(fk) && k.length - fk.length <= 1) return v;
+  }
+  return null;
+}

@@ -4,7 +4,7 @@
 Usage:  python3 -I parse-docs.py <docs-dir> <doclinks.json> <out content.json>
 
   docs-dir      folder of  Ess_<name>.html / Car_<name>.html  (export?format=html)
-  doclinks.json {"<Sheet tab>": [[<sheet name>, <doc url>], ...]}
+  doclinks.json {"<Sheet tab>": [[<sheet name>, <doc url or null>], ...]}
 
 No text is rewritten: every paragraph / list item is copied verbatim from the
 doc. Only structure is inferred (see rules below). Anything the parser cannot
@@ -131,6 +131,12 @@ if __name__ == '__main__':
     for tab, rows in links.items():
         pre = 'Ess' if 'Essential' in tab else 'Car'
         for name, url in rows:
+            if not url:
+                # Sheet row with a product name but NO content document linked.
+                # Recorded (never dropped, never invented) so reports can list it.
+                res.append({'tab': tab, 'sheetName': name, 'docId': None, 'docUrl': None,
+                            'missing': 'no content document linked in the Sheet (name only)'})
+                continue
             fn = os.path.join(docs, f"{pre}_{re.sub(r'[^a-z0-9]+', '_', name.lower())}.html")
             rec = {'tab': tab, 'sheetName': name, 'docId': re.search(r'/d/([A-Za-z0-9_-]+)', url).group(1), 'docUrl': url}
             if os.path.exists(fn) and 'Google Docs' not in open(fn, encoding='utf-8', errors='replace').read(3000) and not name.lower().startswith('cade'):
