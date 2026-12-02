@@ -246,3 +246,26 @@ test("--map-existing maps a Sheet oil onto an existing product (no duplicate, no
   const bad = await runImport({ ...base(), mapExisting: { "almond-oil": "does-not-exist" } }, deps());
   assert.ok(bad.problems.some((p) => /does not exist/.test(p)));
 });
+
+test("images are found when RAR extraction added wrapper folders (different parents per archive)", async () => {
+  setup();
+  const nested = fs.mkdtempSync(path.join(os.tmpdir(), "oilnest-"));
+  // archive 1 -> <root>/Organic_Essential_Oils_1/Organic Essential Oils/...  (and a doubled wrapper)
+  fs.cpSync(path.join(IMAGES, "Organic Essential Oils"), path.join(nested, "Organic_Essential_Oils_1", "Organic Essential Oils", "Organic Essential Oils"), { recursive: true });
+  // archive 2 -> <root>/downloads/Organic_Carrier_Oils_1/Organic Carrier Oils/...
+  fs.cpSync(path.join(IMAGES, "Organic Carrier Oils"), path.join(nested, "downloads", "Organic_Carrier_Oils_1", "Organic Carrier Oils"), { recursive: true });
+  const r = await runImport({ ...base(), imagesDir: nested }, deps());
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.create.length, 38);
+  assert.ok(r.create.every((c) => /, 3 images,/.test(c)), "every oil maps to its 3 images");
+  assert.ok(r.pending.some((p) => p.startsWith("Agarwood Oil")));
+});
+
+test("a wrong images folder gives one clear PROBLEM naming what it found (and blocks --commit)", async () => {
+  setup();
+  const wrong = fs.mkdtempSync(path.join(os.tmpdir(), "oilwrong-"));
+  fs.mkdirSync(path.join(wrong, "Holiday Photos"));
+  const r = await runImport({ ...base(), imagesDir: wrong }, deps());
+  assert.match(r.problems[0], /no "Organic Essential Oils" image folder found.*Holiday Photos/);
+  await assert.rejects(() => runImport({ ...base(), imagesDir: wrong, commit: true, confirmDb: "nni_test" }, deps()), /No image folders found|Refusing to write/);
+});

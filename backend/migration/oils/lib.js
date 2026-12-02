@@ -90,14 +90,47 @@ export const TABS = {
 export const CLOUDINARY_FOLDER = "naturesnational/oils";
 const IMG_RE = /^(.*?)\s*-\s*(\d)\.(jpe?g|png|webp)$/i;
 
-// Scans <imagesDir>/<tab image folder>/<oil>/<Oil Name>-N.jpeg
+// Finds the folder called `name` (e.g. "Organic Essential Oils") anywhere up to
+// `maxDepth` levels below `root`, breadth first. Extracting a RAR often adds a
+// wrapper folder named after the archive, and the two archives may sit in
+// different parents, so an exact <root>/<name> path cannot be assumed. If the
+// match itself contains a same-named folder (a doubled wrapper) it descends.
+export function locateFolder(fs, path, root, name, maxDepth = 4) {
+  const want = key(name);
+  const queue = [[root, 0]];
+  while (queue.length) {
+    const [dir, depth] = queue.shift();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const full = path.join(dir, e.name);
+      if (key(e.name) === want) {
+        let found = full;
+        for (;;) {
+          const inner = fs.readdirSync(found, { withFileTypes: true }).find((x) => x.isDirectory() && key(x.name) === want);
+          if (!inner) return found;
+          found = path.join(found, inner.name);
+        }
+      }
+      if (depth < maxDepth) queue.push([full, depth + 1]);
+    }
+  }
+  return null;
+}
+
+// Scans <imagesDir>/**/<tab image folder>/<oil>/<Oil Name>-N.jpeg
 // -> Map(normalizedFolderName -> { folder, files: { "1": path, ... } })
 export function indexImages(fs, path, imagesDir, tab) {
   const index = new Map();
   const sub = TABS[tab]?.imageFolder;
   if (!imagesDir || !sub) return index;
-  const base = path.join(imagesDir, sub);
-  if (!fs.existsSync(base)) return index;
+  const base = locateFolder(fs, path, imagesDir, sub);
+  if (!base) return index;
   for (const dir of fs.readdirSync(base, { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
     const files = {};
