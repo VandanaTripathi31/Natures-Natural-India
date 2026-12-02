@@ -19,7 +19,8 @@
     "test": "node --test \"test/*.test.js\"",
     "verify:data": "node migration/verify.js",
     "import:oils:dry": "node migration/oils/import-oils.js",
-    "import:oils": "node migration/oils/import-oils.js --commit"
+    "import:oils": "node migration/oils/import-oils.js --commit",
+    "verify:oils": "node migration/oils/verify-oils.js"
   },
   "keywords": [],
   "author": "",

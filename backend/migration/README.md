@@ -152,18 +152,32 @@ Google Docs → `content.json`) and images (the two RAR archives) as ordinary
 **Product** records under the existing `organic-essential-oil` and
 `organic-carrier-oil` categories. Imported products are fully manageable in
 the admin panel afterwards (Detailed content editor, image order/primary).
+`oils/IMPORT-REPORT.md` lists exactly what is (and is not) importable.
 
-```bash
-# dry run (default) — writes and uploads nothing; reports conflicts
-npm run import:oils:dry -- --images-dir /path/to/extracted   # contains "Organic Essential Oils/" and "Organic Carrier Oils/"
-# apply (needs MONGO_URI + Cloudinary credentials)
-npm run import:oils -- --images-dir /path/to/extracted
+```powershell
+cd backend
+# 1. DRY RUN — reads only; prints the database it connected to. Nothing is written or uploaded.
+npm run import:oils:dry -- --images-dir "C:\oil-images"
+# 2. APPLY — needs --images-dir AND --confirm-db <the database name printed in step 1>.
+#    Backs up the products + categories collections first (migration/backups/).
+npm run import:oils -- --images-dir "C:\oil-images" --confirm-db <database name>
+# 3. VERIFY through the public API (same endpoints as the website)
+npm run verify:oils -- --api http://localhost:5000
 ```
+`--images-dir` is the folder containing `Organic Essential Oils\` and
+`Organic Carrier Oils\` (both RARs extracted into it).
+
+Options: `--fill-empty` (add the client content to EXISTING products only where
+their fields are empty), `--force-similar a,b` (create slugs that were flagged
+as possible duplicates), `--map-existing almond-oil=organic-sweet-almond-oil`
+(treat a Sheet oil as an existing product instead of creating a duplicate).
 
 Safety: never deletes, never touches categories, never overwrites an existing
-product (conflicts are listed; `--fill-empty` fills only empty fields),
-look-alike names are reported as possible duplicates (`--force-similar`), and a
-product edited in the admin panel after import is protected from re-imports.
-Cade Oil (deleted source doc) and Agarwood Oil (no content) stay pending.
+product (conflicts are listed), refuses `--commit` without `--images-dir`,
+without `--confirm-db` matching the connected database, or when the report
+has PROBLEMS; re-runs are idempotent; a product edited in the admin panel after
+import is protected from re-imports. Rows with no content document (Cade Oil,
+the Ayurvedic / Liquid Herbal tabs) and image folders with no Sheet row
+(Agarwood Oil) are reported as pending and never imported.
 `parse-docs.py` regenerates `content.json` from the exported Google Docs HTML.
 Tests: `npm test`.

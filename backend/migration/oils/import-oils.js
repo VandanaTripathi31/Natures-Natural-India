@@ -1,169 +1,195 @@
 // Imports the client-supplied Essential Oil / Carrier Oil content (Google
-// Sheet → linked Google Docs → migration/oils/content.json) and images
-// (the two RAR archives, extracted) into MongoDB as Product records.
+// Sheet → linked Google Docs → migration/oils/content.json) and images (the
+// two RAR archives, extracted) into MongoDB as ordinary Product records under
+// the EXISTING categories, so they are fully manageable in the admin panel.
 //
 // Usage (run from backend/):
-//   Dry run (default — writes NOTHING, uploads NOTHING):
-//     node migration/oils/import-oils.js --images-dir /path/to/extracted
-//   Apply:
-//     node migration/oils/import-oils.js --images-dir /path/to/extracted --commit
+//   Dry run (default — reads only; writes and uploads NOTHING):
+//     npm run import:oils:dry -- --images-dir "C:\oil-images"
+//   Apply (all of these are required):
+//     npm run import:oils -- --images-dir "C:\oil-images" --confirm-db <database name>
 //
-//   --images-dir  folder containing "Organic Essential Oils/" and
-//                 "Organic Carrier Oils/" (the extracted RAR archives).
-//   --commit      actually write (needs MONGO_URI + Cloudinary credentials).
-//   --force-similar slug1,slug2   create these even though a look-alike
-//                 product exists (reviewed by a human). Without it, look-alikes
-//                 (e.g. "Sweet Almond Oil" vs "Almond Oil") are reported as
-//                 POSSIBLE DUPLICATES and skipped.
-//   --fill-empty  for products that ALREADY exist and were not created by
-//                 this importer: fill only their EMPTY fields (description,
-//                 sections, SEO, origin, botanical name, images). Never
-//                 replaces a non-empty value. Without this flag such
-//                 products are only reported as CONFLICTS and left alone.
+//   --images-dir <dir>  folder holding "Organic Essential Oils/" and
+//                       "Organic Carrier Oils/" (the extracted RAR archives).
+//                       REQUIRED for --commit.
+//   --commit            actually write. Also requires --confirm-db and MONGO_URI
+//                       (and Cloudinary credentials). Refuses to run if the
+//                       report contains any PROBLEMS.
+//   --confirm-db <name> must equal the database MONGO_URI connects to; the
+//                       dry run prints that name. Prevents writing to the wrong
+//                       database (e.g. production) by accident.
+//   --fill-empty        for products that ALREADY exist and were not created by
+//                       this importer: fill only their EMPTY fields (description,
+//                       SEO, origin, botanical name, detailed sections, images).
+//                       Never replaces a non-empty value.
+//   --force-similar a,b create these slugs even though a look-alike product
+//                       exists (after a human reviewed the POSSIBLE DUPLICATE).
+//   --map-existing a=b  treat the Sheet oil with slug "a" as the EXISTING
+//                       product with slug "b" (e.g. almond-oil=organic-sweet-
+//                       almond-oil) instead of creating a duplicate. The
+//                       existing product is then handled like any conflict
+//                       (never overwritten; --fill-empty fills empty fields).
 //
 // Safety rules
 //   * Never deletes anything. Never touches Category records.
-//   * Idempotent: products created here carry contentImport.docId; a re-run
-//     with unchanged content reports UNCHANGED and writes nothing.
 //   * Existing products (matched by slug, previous slug or name) are never
-//     overwritten — see --fill-empty above. Every conflict is listed.
-//   * Text is copied verbatim from the client docs (content.json); nothing
-//     is generated. Records without readable content (Cade Oil) and image
-//     folders without a Sheet row (Agarwood Oil) stay PENDING, uncreated.
-//   * Image mapping: "<Oil Name>-1" = primary image (images[0]), -2 / -3
-//     additional. A product is only created when ALL its images exist.
-//   * A JSON backup of every existing document it modifies is written to
-//     migration/backups/ before the first write.
+//     overwritten; every conflict is listed. Look-alike names are reported as
+//     POSSIBLE DUPLICATES and are not created.
+//   * Idempotent: products created here carry contentImport.docId + hash; a
+//     re-run reports UNCHANGED. A product edited in the admin panel after
+//     import is detected (hash mismatch) and protected from re-imports.
+//   * Text is copied verbatim from the client docs (content.json); nothing is
+//     generated. Rows with no content document (the Ayurvedic / Liquid Herbal
+//     tabs, Cade Oil's deleted doc) and image folders with no Sheet row
+//     (Agarwood Oil) are reported as PENDING and never imported.
+//   * Images: "<Oil Name>-1" = primary (images[0]), -2 / -3 additional. A
+//     product is only created when ALL its images exist. Cloudinary assets are
+//     reused when they already exist (public_id naturesnational/oils/<slug>-n).
+//   * Before the first write a full JSON backup of the products and
+//     categories collections is saved to migration/backups/.
+//   * A machine-readable report is written to migration/logs/.
 
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
-import dotenv from "dotenv";
-
+import { fileURLToPath, pathToFileURL } from "url";
 import {
+  CLOUDINARY_FOLDER,
+  TABS,
   buildPayload,
+  findFolder,
   hashOf,
+  indexImages,
   key,
   slugify,
   titleCase,
 } from "./lib.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.join(__dirname, "..", ".env") });
-dotenv.config({ path: path.join(__dirname, "..", "..", ".env") });
 
-const COMMIT = process.argv.includes("--commit");
-const FILL_EMPTY = process.argv.includes("--fill-empty");
-// Slugs (comma separated) for which a look-alike existing product has been
-// reviewed and a new product should be created anyway.
-const forceSimilarArg = process.argv.indexOf("--force-similar");
-const FORCE_SIMILAR_SLUGS =
-  forceSimilarArg !== -1 ? String(process.argv[forceSimilarArg + 1] || "").split(",") : [];
-let FORCE_SIMILAR = false;
-const argAt = (flag) => {
-  const i = process.argv.indexOf(flag);
-  return i !== -1 ? process.argv[i + 1] : undefined;
-};
-const imagesDir = argAt("--images-dir")
-  ? path.resolve(argAt("--images-dir"))
-  : null;
+export class ImportRefusal extends Error {}
 
-const CATEGORY_SLUG = {
-  "Organic Essential Oils": "organic-essential-oil",
-  "Organic Carrier Oils": "organic-carrier-oil",
-};
-const IMAGE_FOLDER = {
-  "Organic Essential Oils": "Organic Essential Oils",
-  "Organic Carrier Oils": "Organic Carrier Oils",
-};
-const CLOUDINARY_FOLDER = "naturesnational/oils";
-const IMG_RE = /^(.*?)\s*-\s*(\d)\.(jpe?g|png|webp)$/i;
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Folder index: normalized folder name -> { folder, files: {1: path, 2:..} }
-function indexImages(tab) {
-  const index = new Map();
-  if (!imagesDir) return index;
-  const base = path.join(imagesDir, IMAGE_FOLDER[tab]);
-  if (!fs.existsSync(base)) return index;
-  for (const dir of fs.readdirSync(base, { withFileTypes: true })) {
-    if (!dir.isDirectory()) continue;
-    const files = {};
-    for (const f of fs.readdirSync(path.join(base, dir.name))) {
-      const m = f.match(IMG_RE);
-      if (m) files[m[2]] = path.join(base, dir.name, f);
-    }
-    index.set(key(dir.name), { folder: dir.name, files });
+// Uploads one image unless a Cloudinary asset with that public_id exists.
+async function uploadOrReuse(cloudinary, filePath, slug, n) {
+  const publicId = `${CLOUDINARY_FOLDER}/${slug}-${n}`;
+  try {
+    const found = await cloudinary.api.resource(publicId);
+    return { public_id: found.public_id, url: found.secure_url, reused: true };
+  } catch (err) {
+    const code = err?.http_code ?? err?.error?.http_code;
+    if (code !== 404) throw err;
   }
-  return index;
+  const res = await cloudinary.uploader.upload(filePath, {
+    folder: CLOUDINARY_FOLDER,
+    public_id: `${slug}-${n}`,
+    use_filename: false,
+    unique_filename: false,
+    overwrite: false,
+  });
+  return { public_id: res.public_id, url: res.secure_url, reused: false };
 }
 
-// Match a record's name to an image folder. Tolerates the archive's typo'd
-// folder "Rosehip Seed Oi" (one trailing character short).
-function findFolder(index, name) {
-  const k = key(name);
-  if (index.has(k)) return index.get(k);
-  for (const [fk, v] of index) {
-    if (k.startsWith(fk) && k.length - fk.length <= 1) return v;
-  }
-  return null;
-}
+// ---------------------------------------------------------------------------
+// runImport — all logic, with the database / Cloudinary layer injected so it
+// can be unit tested without MongoDB.
+//   deps: { Product, Category, cloudinary, dbName }   (Product null = offline)
+// Returns the report object.
+// ---------------------------------------------------------------------------
+export async function runImport(options, deps = {}) {
+  const {
+    records,
+    imagesDir = null,
+    commit = false,
+    fillEmpty = false,
+    forceSimilar = [],
+    mapExisting = {},
+    confirmDb = null,
+    backupDir = path.join(__dirname, "..", "backups"),
+    log = () => {},
+  } = options;
+  const { Product = null, Category = null, cloudinary = null, dbName = null } = deps;
+  const dbReady = Boolean(Product && Category);
 
-async function main() {
-  const records = JSON.parse(
-    fs.readFileSync(path.join(__dirname, "content.json"), "utf8"),
-  );
   const report = {
+    mode: commit ? "COMMIT" : "DRY RUN",
+    database: dbReady ? dbName : null,
+    imagesDir,
     create: [],
     update: [],
     unchanged: [],
     conflicts: [],
+    wouldFill: [],
     filled: [],
     pending: [],
+    nameOnly: [],
     problems: [],
+    created: [],
+    updated: [],
+    failures: [],
+    backup: null,
+    summary: {},
   };
 
-  if (!imagesDir) {
-    console.warn("! --images-dir not given: image mapping cannot be checked.");
-  }
-  const imageIndex = {
-    "Organic Essential Oils": indexImages("Organic Essential Oils"),
-    "Organic Carrier Oils": indexImages("Organic Carrier Oils"),
-  };
-
-  // Optional DB connection (needed for conflict detection and --commit).
-  let Product = null;
-  let Category = null;
-  let dbReady = false;
-  if (process.env.MONGO_URI) {
-    const { connectMongo } = await import("../db/mongo.js");
-    await connectMongo();
-    Product = (await import("../../src/models/Product.js")).default;
-    Category = (await import("../../src/models/Category.js")).default;
-    dbReady = true;
-  } else {
-    console.warn(
-      "! MONGO_URI not set: running OFFLINE — duplicate/conflict detection against the database is SKIPPED.",
-    );
-    if (COMMIT) {
-      console.error("Refusing --commit without MONGO_URI.");
-      process.exit(1);
+  // ---- hard safety checks for --commit (fail before touching anything) ----
+  if (commit) {
+    if (!dbReady) throw new ImportRefusal("--commit needs a database connection (MONGO_URI is not set).");
+    if (!imagesDir || !fs.existsSync(imagesDir)) {
+      throw new ImportRefusal(
+        "--commit needs --images-dir pointing at the extracted images (the folder containing 'Organic Essential Oils' and 'Organic Carrier Oils').",
+      );
     }
+    if (!confirmDb) {
+      throw new ImportRefusal(
+        `This would WRITE to database "${dbName}". If that is the database you intend, re-run with:  --confirm-db ${dbName}`,
+      );
+    }
+    if (confirmDb !== dbName) {
+      throw new ImportRefusal(
+        `--confirm-db "${confirmDb}" does not match the connected database "${dbName}". Nothing was written.`,
+      );
+    }
+    if (!cloudinary) throw new ImportRefusal("--commit needs Cloudinary credentials (backend/.env).");
+  }
+
+  const imageIndex = {};
+  for (const tab of Object.keys(TABS)) imageIndex[tab] = indexImages(fs, path, imagesDir, tab);
+  if (commit) {
+    const found = Object.values(imageIndex).reduce((n, m) => n + m.size, 0);
+    if (found === 0) throw new ImportRefusal(`No image folders found under ${imagesDir}.`);
   }
 
   const categories = {};
   if (dbReady) {
-    for (const slug of Object.values(CATEGORY_SLUG)) {
+    for (const t of ["Organic Essential Oils", "Organic Carrier Oils"]) {
+      const slug = TABS[t].categorySlug;
       categories[slug] = await Category.findOne({ slug }).select("_id name");
     }
   }
 
+  // ---- classify records ----
   const work = [];
   for (const rec of records) {
     const name = titleCase(rec.sheetName);
     const slug = slugify(name);
-    const categorySlug = CATEGORY_SLUG[rec.tab];
+    const tab = TABS[rec.tab];
+    if (!tab) {
+      report.problems.push(`${name}: unknown Sheet tab "${rec.tab}"`);
+      continue;
+    }
     if (rec.missing) {
-      report.pending.push(`${name}: ${rec.missing} (doc ${rec.docId})`);
+      if (!rec.docId) {
+        let inDatabase = null;
+        if (dbReady) {
+          const hit = await Product.findOne({
+            $or: [{ slug }, { previousSlugs: slug }, { name: new RegExp(`^${escapeRe(name)}$`, "i") }],
+          }).select("name slug");
+          inDatabase = hit ? `${hit.name} (/${hit.slug}.html)` : false;
+        }
+        report.nameOnly.push({ name, tab: rec.tab, categorySlug: tab.categorySlug, inDatabase });
+      } else {
+        report.pending.push(`${name}: ${rec.missing} (doc ${rec.docId})`);
+      }
       continue;
     }
     const folder = findFolder(imageIndex[rec.tab], name);
@@ -172,26 +198,21 @@ async function main() {
       if (!folder) missingImages.push("(no image folder)");
       else for (const n of ["1", "2", "3"]) if (!folder.files[n]) missingImages.push(`-${n}`);
     }
-    if (missingImages.length) {
-      report.problems.push(`${name}: missing images ${missingImages.join(", ")}`);
-    }
+    if (missingImages.length) report.problems.push(`${name}: missing images ${missingImages.join(", ")}`);
     const payload = buildPayload(rec);
-    if (payload.metaTitle && payload.metaTitle.length > 70)
-      report.problems.push(`${name}: metaTitle > 70 chars`);
+    if (payload.metaTitle && payload.metaTitle.length > 70) report.problems.push(`${name}: metaTitle > 70 chars`);
     if (payload.metaDescription && payload.metaDescription.length > 255)
       report.problems.push(`${name}: metaDescription > 255 chars`);
-    work.push({ rec, name, slug, categorySlug, folder, payload, missingImages });
+    work.push({ rec, name, slug, categorySlug: tab.categorySlug, folder, payload, missingImages });
   }
 
   // Image folders with no Sheet row (Agarwood Oil) stay pending.
-  for (const tab of Object.keys(imageIndex)) {
-    const used = new Set(
-      work.map((w) => w.folder?.folder).filter(Boolean),
-    );
-    for (const [, v] of imageIndex[tab]) {
-      if (used.has(v.folder)) continue;
+  for (const tabName of ["Organic Essential Oils", "Organic Carrier Oils"]) {
+    for (const [, v] of imageIndex[tabName]) {
       const hasRecord = records.some(
-        (r) => r.tab === tab && findFolder(new Map([[key(v.folder), v]]), titleCase(r.sheetName)),
+        (r) =>
+          r.tab === tabName &&
+          findFolder(new Map([[key(v.folder), v]]), titleCase(r.sheetName)),
       );
       if (!hasRecord)
         report.pending.push(
@@ -200,31 +221,31 @@ async function main() {
     }
   }
 
-  let allProducts = [];
-  if (dbReady) {
-    allProducts = await Product.find({}).select("name slug").lean();
-  }
+  const allProducts = dbReady ? await Product.find({}).select("name slug").lean() : [];
+
   for (const w of work) {
-    FORCE_SIMILAR = FORCE_SIMILAR_SLUGS.includes(w.slug);
     const { rec, name, slug, folder, payload } = w;
     const hash = hashOf(payload);
     let existing = null;
     if (dbReady) {
-      existing = await Product.findOne({
-        $or: [
-          { slug },
-          { previousSlugs: slug },
-          { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") },
-        ],
-      });
+      const target = mapExisting[slug];
+      existing = target
+        ? await Product.findOne({ slug: target })
+        : await Product.findOne({
+            $or: [{ slug }, { previousSlugs: slug }, { name: new RegExp(`^${escapeRe(name)}$`, "i") }],
+          });
+      if (target && !existing) {
+        report.problems.push(`${name}: --map-existing target "${target}" does not exist in the database`);
+        continue;
+      }
       if (!categories[w.categorySlug])
         report.problems.push(
           `${name}: category "${w.categorySlug}" not found in database (create it first, or fix the slug)`,
         );
     }
 
-    if (!existing && dbReady && !FORCE_SIMILAR) {
-      // Near-duplicate guard: e.g. an existing "Sweet Almond Oil" when
+    if (!existing && dbReady && !forceSimilar.includes(slug)) {
+      // Near-duplicate guard: e.g. an existing "Organic Sweet Almond Oil" when
       // importing "Almond Oil". Never auto-create next to a look-alike.
       const k = key(name);
       const similar = allProducts.find((p) => {
@@ -233,28 +254,24 @@ async function main() {
       });
       if (similar) {
         report.conflicts.push(
-          `${name}: POSSIBLE DUPLICATE of existing "${similar.name}" (/${similar.slug}.html) — not created; use --force-similar ${slug} to create anyway`,
+          `${name}: POSSIBLE DUPLICATE of existing "${similar.name}" (/${similar.slug}.html) — not created; if it is a different product use --force-similar ${slug}`,
         );
         continue;
       }
     }
 
     if (!existing) {
-      report.create.push(`${name} (/${slug}.html) → ${w.categorySlug}, ${folder ? Object.keys(folder.files).length : "?"} images, ${payload.sections.length} sections`);
-      if (COMMIT && w.missingImages.length === 0 && categories[w.categorySlug])
-        w.action = "create";
+      report.create.push(
+        `${name} (/${slug}.html) → ${w.categorySlug}, ${folder ? Object.keys(folder.files).length : "?"} images, ${payload.sections.length} sections`,
+      );
+      if (commit && w.missingImages.length === 0 && categories[w.categorySlug]) w.action = "create";
       continue;
     }
 
-    const importedHere = existing.contentImport?.docId === rec.docId;
-    if (importedHere) {
+    if (existing.contentImport?.docId === rec.docId) {
       const storedHash = hashOf(existing.toObject());
       if (storedHash !== existing.contentImport.hash) {
-        // The imported fields no longer match what was imported → someone
-        // edited this product in the admin panel. Never overwrite that.
-        report.conflicts.push(
-          `${name}: edited in the admin panel since it was imported — protected, not touched`,
-        );
+        report.conflicts.push(`${name}: edited in the admin panel since it was imported — protected, not touched`);
       } else if (existing.contentImport.hash === hash) {
         report.unchanged.push(name);
       } else {
@@ -265,75 +282,92 @@ async function main() {
       continue;
     }
 
-    // Pre-existing product not created by this importer → conflict.
-    const diffs = [];
-    if (existing.description && existing.description !== payload.description) diffs.push("description");
-    if (existing.metaTitle && existing.metaTitle !== payload.metaTitle) diffs.push("metaTitle");
-    if (existing.metaDescription && existing.metaDescription !== payload.metaDescription) diffs.push("metaDescription");
-    if (existing.sections?.length) diffs.push("sections");
-    if (existing.images?.length) diffs.push(`images(${existing.images.length})`);
+    // Pre-existing product not created by this importer → conflict, never overwritten.
+    const empty = [];
+    for (const f of ["description", "metaTitle", "metaDescription", "origin", "botanicalName"]) {
+      if (!existing[f] && payload[f]) empty.push(f);
+    }
+    if (!existing.sections?.length && payload.sections.length) empty.push(`sections(${payload.sections.length})`);
+    if (!existing.images?.length && w.missingImages.length === 0 && folder) empty.push("images(3)");
+    const differs = [];
+    if (existing.description && existing.description !== payload.description) differs.push("description");
+    if (existing.metaTitle && existing.metaTitle !== payload.metaTitle) differs.push("metaTitle");
+    if (existing.metaDescription && existing.metaDescription !== payload.metaDescription) differs.push("metaDescription");
+    if (existing.images?.length) differs.push(`images(${existing.images.length})`);
     report.conflicts.push(
-      `${name}: already exists as "${existing.name}" (/${existing.slug}.html); existing non-empty fields that differ: ${diffs.join(", ") || "none"}`,
+      `${name}: already exists as "${existing.name}" (/${existing.slug}.html) — NOT overwritten; existing values kept: ${differs.join(", ") || "none"}; empty fields that --fill-empty could add: ${empty.join(", ") || "none"}`,
     );
-    if (FILL_EMPTY) {
-      w.action = "fill";
+    if (fillEmpty) {
+      if (empty.length) w.action = "fill"; // nothing empty -> nothing to write
       w.existing = existing;
+      w.fillPlan = empty;
+      report.wouldFill.push(`${name} → existing "${existing.name}": ${empty.join(", ") || "nothing empty, no change"}`);
     }
   }
 
-  // ----- Report -----
-  const print = (title, list) => {
-    console.log(`\n${title} (${list.length})`);
-    list.forEach((l) => console.log("  - " + l));
+  report.summary = {
+    sheetRows: records.length,
+    importable: work.length,
+    wouldCreate: report.create.length,
+    conflicts: report.conflicts.length,
+    unchanged: report.unchanged.length,
+    pendingNoContent: report.pending.length,
+    nameOnlyRows: report.nameOnly.length,
+    problems: report.problems.length,
   };
-  console.log(`\n=== Oils import report — ${COMMIT ? "COMMIT" : "DRY RUN"} ===`);
-  console.log(`Sheet records: ${records.length}; images dir: ${imagesDir || "(none)"}; database: ${dbReady ? "connected" : "OFFLINE"}`);
-  print("WOULD CREATE", report.create);
-  print("WOULD UPDATE (previous import, source changed)", report.update);
-  print("UNCHANGED (previous import, identical)", report.unchanged);
-  print("CONFLICTS — existing products left untouched" + (FILL_EMPTY ? " (empty fields will be filled)" : ""), report.conflicts);
-  print("PENDING — awaiting client content / not imported", report.pending);
-  print("PROBLEMS", report.problems);
 
-  if (!COMMIT) {
-    console.log("\nDry run complete. Nothing was written or uploaded.");
-    if (dbReady) (await import("mongoose")).default.connection.close();
-    return;
+  if (!commit) return report;
+
+  // ---------------------------- APPLY (commit) ----------------------------
+  if (report.problems.length) {
+    throw new ImportRefusal(`Refusing to write: fix the PROBLEMS first:\n  - ${report.problems.join("\n  - ")}`);
   }
 
-  // ----- Apply -----
-  const todo = work.filter((w) => w.action);
-  const backupTargets = todo.filter((w) => w.existing).map((w) => w.existing.toObject());
-  if (backupTargets.length) {
-    const dir = path.join(__dirname, "..", "backups");
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `oils-import-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
-    fs.writeFileSync(file, JSON.stringify(backupTargets, null, 2));
-    console.log(`Backup of ${backupTargets.length} existing product(s): ${file}`);
+  // Nothing to write (idempotent re-run): no backup needed.
+  if (!work.some((x) => x.action)) {
+    report.summary.created = report.summary.updated = report.summary.filled = report.summary.failed = 0;
+    return report;
   }
-  const cloudinary = (await import("../../config/cloudinary.js")).default;
 
-  async function uploadImages(w) {
+  // Full backup of both collections before the first write.
+  fs.mkdirSync(backupDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const file = path.join(backupDir, `oils-import-${stamp}.json`);
+  fs.writeFileSync(
+    file,
+    JSON.stringify(
+      {
+        takenAt: new Date().toISOString(),
+        database: dbName,
+        products: await Product.find({}).lean(),
+        categories: await Category.find({}).lean(),
+      },
+      null,
+      1,
+    ),
+  );
+  report.backup = file;
+  log(`Backup written: ${file}`);
+
+  const uploadAll = async (w) => {
     const out = [];
     for (const n of ["1", "2", "3"]) {
-      const res = await cloudinary.uploader.upload(w.folder.files[n], {
-        folder: CLOUDINARY_FOLDER,
-        public_id: `${w.slug}-${n}`,
-        use_filename: false,
-        unique_filename: false,
-        overwrite: false,
-      });
-      out.push({ public_id: res.public_id, url: res.secure_url });
+      const r = await uploadOrReuse(cloudinary, w.folder.files[n], w.slug, n);
+      out.push({ public_id: r.public_id, url: r.url });
     }
     return out;
-  }
+  };
 
-  for (const w of todo) {
+  for (const w of work.filter((x) => x.action)) {
     try {
-      const hash = hashOf(w.payload);
-      const contentImport = { source: "google-doc", docId: w.rec.docId, hash, importedAt: new Date() };
+      const contentImport = {
+        source: "google-doc",
+        docId: w.rec.docId,
+        hash: hashOf(w.payload),
+        importedAt: new Date(),
+      };
       if (w.action === "create") {
-        const images = await uploadImages(w);
+        const images = await uploadAll(w);
         await Product.create({
           name: w.name,
           slug: w.slug,
@@ -343,32 +377,158 @@ async function main() {
           isActive: true,
           contentImport,
         });
-        console.log(`created ${w.name}`);
+        report.created.push(w.name);
+        log(`created ${w.name}`);
       } else if (w.action === "update") {
-        const p = w.existing;
-        Object.assign(p, w.payload, { contentImport });
-        await p.save();
-        console.log(`updated ${w.name}`);
+        Object.assign(w.existing, w.payload, { contentImport });
+        await w.existing.save();
+        report.updated.push(w.name);
+        log(`updated ${w.name}`);
       } else if (w.action === "fill") {
         const p = w.existing;
         const filled = [];
         for (const f of ["description", "metaTitle", "metaDescription", "origin", "botanicalName"]) {
-          if (!p[f] && w.payload[f]) { p[f] = w.payload[f]; filled.push(f); }
+          if (!p[f] && w.payload[f]) {
+            p[f] = w.payload[f];
+            filled.push(f);
+          }
         }
-        if (!p.sections?.length) { p.sections = w.payload.sections; filled.push("sections"); }
-        if (!p.images?.length && w.missingImages.length === 0) { p.images = await uploadImages(w); filled.push("images"); }
+        if (!p.sections?.length && w.payload.sections.length) {
+          p.sections = w.payload.sections;
+          filled.push("sections");
+        }
+        if (!p.images?.length && w.missingImages.length === 0) {
+          p.images = await uploadAll(w);
+          filled.push("images");
+        }
         if (filled.length) await p.save();
-        report.filled.push(`${w.name}: ${filled.join(", ") || "nothing empty"}`);
+        report.filled.push(`${w.name} → "${p.name}": ${filled.join(", ") || "nothing empty"}`);
+        log(`filled ${p.name}: ${filled.join(", ") || "nothing"}`);
       }
     } catch (err) {
-      console.error(`FAILED ${w.name}: ${err.message} (left unchanged; re-run to retry)`);
+      report.failures.push(`${w.name}: ${err.message}`);
+      log(`FAILED ${w.name}: ${err.message} (left unchanged; re-run to retry)`);
     }
   }
-  print("FILLED (existing products, empty fields only)", report.filled);
-  (await import("mongoose")).default.connection.close();
+
+  // Verify what was created really is in the database.
+  for (const name of report.created) {
+    const slug = slugify(name);
+    if (!(await Product.findOne({ slug }).select("_id"))) report.failures.push(`${name}: not found after creation`);
+  }
+  report.summary.created = report.created.length;
+  report.summary.updated = report.updated.length;
+  report.summary.filled = report.filled.length;
+  report.summary.failed = report.failures.length;
+  return report;
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// ----------------------------- command line -----------------------------
+function printReport(report) {
+  const print = (title, list) => {
+    console.log(`\n${title} (${list.length})`);
+    list.forEach((l) => console.log("  - " + l));
+  };
+  console.log(`\n=== Oils import report — ${report.mode} ===`);
+  console.log(
+    `database: ${report.database ?? "OFFLINE (no MONGO_URI: duplicate/conflict detection skipped)"} | images dir: ${report.imagesDir ?? "(none)"}`,
+  );
+  print("WOULD CREATE" + (report.mode === "COMMIT" ? " (see CREATED below for the result)" : ""), report.create);
+  print("WOULD UPDATE (previous import, source changed, no admin edits)", report.update);
+  print("UNCHANGED (previous import, identical)", report.unchanged);
+  print("CONFLICTS — existing products are NOT overwritten", report.conflicts);
+  print("WOULD FILL EMPTY FIELDS (--fill-empty)", report.wouldFill);
+  print("PENDING — no readable client content / not imported", report.pending);
+  const inDb = report.nameOnly.filter((n) => n.inDatabase);
+  const notInDb = report.nameOnly.filter((n) => n.inDatabase === false);
+  console.log(
+    `\nNAME-ONLY SHEET ROWS (${report.nameOnly.length}) — no content document or images supplied, so nothing is imported`,
+  );
+  if (report.database) {
+    console.log(`  already in the database: ${inDb.length}; not in the database: ${notInDb.length}`);
+    notInDb.forEach((n) => console.log(`  - NOT IN DB: ${n.name}  [${n.tab} → ${n.categorySlug}]`));
+  } else {
+    console.log("  (connect to the database to see which already exist)");
+  }
+  print("PROBLEMS", report.problems);
+  if (report.mode === "COMMIT") {
+    print("CREATED", report.created);
+    print("UPDATED", report.updated);
+    print("FILLED", report.filled);
+    print("FAILED", report.failures);
+    console.log(`\nBackup: ${report.backup}`);
+  } else {
+    console.log("\nDry run complete. Nothing was written or uploaded.");
+  }
+}
+
+async function cli() {
+  const dotenv = (await import("dotenv")).default;
+  dotenv.config({ path: path.join(__dirname, "..", ".env") });
+  dotenv.config({ path: path.join(__dirname, "..", "..", ".env") });
+
+  const argv = process.argv;
+  const argAt = (f) => (argv.indexOf(f) !== -1 ? argv[argv.indexOf(f) + 1] : undefined);
+  const options = {
+    records: JSON.parse(fs.readFileSync(path.join(__dirname, "content.json"), "utf8")),
+    imagesDir: argAt("--images-dir") ? path.resolve(argAt("--images-dir")) : null,
+    commit: argv.includes("--commit"),
+    fillEmpty: argv.includes("--fill-empty"),
+    forceSimilar: String(argAt("--force-similar") || "").split(",").filter(Boolean),
+    mapExisting: Object.fromEntries(
+      String(argAt("--map-existing") || "")
+        .split(",")
+        .filter(Boolean)
+        .map((p) => p.split("=").map((s) => s.trim())),
+    ),
+    confirmDb: argAt("--confirm-db") || null,
+    log: console.log,
+  };
+  if (argv.includes("--help")) {
+    console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(0, 52).join("\n"));
+    return;
+  }
+  if (!options.imagesDir) console.warn("! --images-dir not given: image mapping cannot be checked.");
+
+  const deps = {};
+  let mongoose = null;
+  if (process.env.MONGO_URI) {
+    const { connectMongo } = await import("../db/mongo.js");
+    const conn = await connectMongo();
+    mongoose = (await import("mongoose")).default;
+    deps.Product = (await import("../../src/models/Product.js")).default;
+    deps.Category = (await import("../../src/models/Category.js")).default;
+    deps.dbName = conn.name;
+    console.log(`Connected to database: ${conn.name}`);
+  } else {
+    console.warn("! MONGO_URI not set: running OFFLINE — conflict detection against the database is SKIPPED.");
+  }
+  if (options.commit) deps.cloudinary = (await import("../../config/cloudinary.js")).default;
+
+  let exitCode = 0;
+  try {
+    const report = await runImport(options, deps);
+    printReport(report);
+    const logs = path.join(__dirname, "..", "logs");
+    fs.mkdirSync(logs, { recursive: true });
+    const out = path.join(logs, `oils-import-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+    fs.writeFileSync(out, JSON.stringify(report, null, 2));
+    console.log(`Report saved: ${out}`);
+    if (report.failures.length) exitCode = 1;
+  } catch (err) {
+    if (err instanceof ImportRefusal) {
+      console.error(`\nREFUSED: ${err.message}`);
+      exitCode = 2;
+    } else {
+      console.error(err);
+      exitCode = 1;
+    }
+  } finally {
+    if (mongoose) await mongoose.connection.close();
+  }
+  process.exit(exitCode);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  cli();
+}

@@ -13,9 +13,10 @@ const records = JSON.parse(
 );
 const readable = records.filter((r) => !r.missing);
 
-test("content.json: 39 sheet rows, Cade Oil pending, 38 importable", () => {
-  assert.equal(records.length, 39);
-  assert.deepEqual(records.filter((r) => r.missing).map((r) => r.sheetName), ["Cade Oil"]);
+test("content.json: 93 sheet rows (39 with docs, 54 name-only), Cade Oil pending, 38 importable", () => {
+  assert.equal(records.length, 93);
+  assert.deepEqual(records.filter((r) => r.missing && r.docId).map((r) => r.sheetName), ["Cade Oil"]);
+  assert.equal(records.filter((r) => r.missing && !r.docId).length, 54);
   assert.equal(readable.length, 38);
   assert.equal(records.filter((r) => r.tab === "Organic Essential Oils").length, 24);
   assert.equal(records.filter((r) => r.tab === "Organic Carrier Oils").length, 15);
