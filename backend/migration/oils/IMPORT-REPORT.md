@@ -107,9 +107,9 @@ The importer never overwrites these. Of the 38 oils, 22 were new, 14 matched an 
 ```powershell
 cd backend
 # 1. dry run (reads only) — shows the database name it connected to
-npm run import:oils:dry -- --images-dir "C:\oil-images" --fill-empty --move-existing --force-similar custard-apple-seed-oil --map-existing almond-oil=organic-sweet-almond-oil
+npm run import:oils:dry -- --images-dir "C:\oil-images" --fill-empty --move-existing --replace-legacy-images --force-similar custard-apple-seed-oil --map-existing almond-oil=organic-sweet-almond-oil
 # 2. apply (needs the database name from step 1, backs up first)
-npm run import:oils -- --images-dir "C:\oil-images" --fill-empty --move-existing --force-similar custard-apple-seed-oil --map-existing almond-oil=organic-sweet-almond-oil --confirm-db <database name>
+npm run import:oils -- --images-dir "C:\oil-images" --fill-empty --move-existing --replace-legacy-images --force-similar custard-apple-seed-oil --map-existing almond-oil=organic-sweet-almond-oil --confirm-db <database name>
 # 3. verify through the public API
 npm run verify:oils -- --api http://localhost:5000 --alias almond-oil=organic-sweet-almond-oil
 ```

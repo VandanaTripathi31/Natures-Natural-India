@@ -170,7 +170,10 @@ npm run verify:oils -- --api http://localhost:5000
 Options: `--fill-empty` (add the client content to EXISTING products only where
 their fields are empty), `--move-existing` (move the EXISTING products the Sheet's
 oils match into the Sheet's category when they sit in another one; changes only
-the category, old addresses redirect), `--force-similar a,b` (create slugs that were flagged
+the category, old addresses redirect), `--replace-legacy-images` (for those existing
+products, replace images that ALL still point to the old blocked shop address with
+the client's 3 photos; working images are never touched; originals stay in the
+backup), `--force-similar a,b` (create slugs that were flagged
 as possible duplicates), `--map-existing almond-oil=organic-sweet-almond-oil`
 (treat a Sheet oil as an existing product instead of creating a duplicate).
 

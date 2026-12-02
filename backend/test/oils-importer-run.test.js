@@ -10,7 +10,7 @@ import mongoose from "mongoose";
 import Product from "../src/models/Product.js";
 import Category from "../src/models/Category.js";
 import { ImportRefusal, runImport } from "../migration/oils/import-oils.js";
-import { TABS, slugify, titleCase } from "../migration/oils/lib.js";
+import { TABS, isLegacyImageUrl, slugify, titleCase } from "../migration/oils/lib.js";
 import { installFakeDb } from "./support/fakeDb.js";
 
 const records = JSON.parse(
@@ -328,4 +328,86 @@ test("without --move-existing nothing is moved; --move-existing works without --
   assert.equal(String(garlic.category), String(essential._id));
   assert.equal(garlic.sections.length, 0, "move only: no content added without --fill-empty");
   assert.equal(garlic.description, "Mine");
+});
+
+test("isLegacyImageUrl recognises the old shop host and relative paths only", () => {
+  assert.ok(isLegacyImageUrl("https://www.naturesnaturalindia.com/media/catalog/product/a/b/c.jpg"));
+  assert.ok(isLegacyImageUrl("http://naturesnaturalindia.com/x.jpg"));
+  assert.ok(isLegacyImageUrl("//www.naturesnaturalindia.com/x.jpg"));
+  assert.ok(isLegacyImageUrl("/media/catalog/product/a/b/c.jpg"));
+  assert.ok(!isLegacyImageUrl("https://res.cloudinary.com/djflaktzu/image/upload/v1/x.jpg"));
+  assert.ok(!isLegacyImageUrl("https://example.com/x.jpg"));
+  assert.ok(!isLegacyImageUrl(""));
+  assert.ok(!isLegacyImageUrl(undefined));
+});
+
+test("--replace-legacy-images replaces ONLY images that all point to the blocked old shop", async () => {
+  const db = setup();
+  const cat = db.all(Category)[0]._id;
+  const legacy = (n) => ({ public_id: "", url: `https://www.naturesnaturalindia.com/media/catalog/product/g/a/garlic_${n}.jpg` });
+  const garlic = db.add(Product, { name: "Garlic Essential Oil", slug: "garlic-oil", category: cat, description: "Mine", images: [legacy(1), legacy(2), legacy(3)] });
+  const ginger = db.add(Product, { name: "Ginger Root Essential Oil (Fresh)", slug: "ginger-oil", category: cat, images: [{ public_id: "naturesnational/oils/x-1", url: "https://res.cloudinary.com/djflaktzu/x-1.jpg" }, legacy(2)] }); // mixed
+  const fennel = db.add(Product, { name: "Fennel Oil", slug: "fennel-oil", category: cat, images: [{ public_id: "c1", url: "https://res.cloudinary.com/djflaktzu/c1.jpg" }] }); // already fine
+  const sage = db.add(Product, { name: "Sage Oil", slug: "sage-oil", category: cat, images: [{ public_id: "", url: "/media/catalog/product/s/a/sage.jpg" }] }); // relative legacy
+  const unrelated = db.add(Product, { name: "Rose Absolute", slug: "rose-absolute", category: cat, images: [legacy(9)] });
+  const opts = { ...base(), replaceLegacyImages: true };
+
+  // dry run lists exactly the right ones and writes nothing
+  const dry = await runImport(opts, deps());
+  const names = dry.wouldReplaceImages.map((l) => l.split(" → ")[0]).sort();
+  assert.deepEqual(names, ["Garlic Oil", "Sage Oil"]);
+  assert.equal(garlic.images[0].public_id, "");
+
+  // without the flag nothing happens
+  const off = await runImport({ ...base(), commit: true, confirmDb: "nni_test" }, deps());
+  assert.equal(off.replacedImages.length, 0);
+  assert.equal(garlic.images[0].public_id, "");
+
+  // commit with the flag
+  const cloud = fakeCloudinary();
+  const r = await runImport({ ...opts, commit: true, confirmDb: "nni_test" }, deps({ cloudinary: cloud }));
+  assert.equal(r.replacedImages.length, 2);
+  assert.deepEqual(garlic.images.map((i) => i.public_id), [
+    "naturesnational/oils/garlic-oil-1", "naturesnational/oils/garlic-oil-2", "naturesnational/oils/garlic-oil-3",
+  ]);
+  assert.ok(garlic.images.every((i) => i.url.startsWith("https://cdn.test/")));
+  assert.equal(garlic.description, "Mine", "only images change");
+  assert.equal(garlic.name, "Garlic Essential Oil");
+  assert.equal(sage.images.length, 3);
+  // mixed, already-fine and unrelated products are untouched
+  assert.equal(ginger.images.length, 2);
+  assert.equal(ginger.images[1].url.includes("naturesnaturalindia.com"), true);
+  assert.equal(fennel.images.length, 1);
+  assert.equal(fennel.images[0].public_id, "c1");
+  assert.equal(unrelated.images[0].url.includes("naturesnaturalindia.com"), true);
+
+  // the backup keeps the ORIGINAL (old-shop) image list
+  const backup = JSON.parse(fs.readFileSync(r.backup, "utf8"));
+  const saved = backup.products.find((p) => p.slug === "garlic-oil");
+  assert.equal(saved.images.length, 3);
+  assert.ok(saved.images.every((i) => i.url.includes("naturesnaturalindia.com")));
+
+  // idempotent: the new images are Cloudinary now, nothing more to replace
+  const r2 = await runImport({ ...opts, commit: true, confirmDb: "nni_test" }, deps({ cloudinary: fakeCloudinary() }));
+  assert.equal(r2.replacedImages.length, 0);
+  assert.equal(r2.backup, null);
+});
+
+test("--replace-legacy-images combines with --fill-empty and --move-existing in one pass", async () => {
+  const db = setup();
+  const other = db.add(Category, { name: "Essential Oils", slug: "pure-and-natural-essential-oils", isActive: true });
+  const essential = db.all(Category)[0];
+  const p = db.add(Product, {
+    name: "Garlic Essential Oil", slug: "garlic-oil", category: other._id, description: "Mine",
+    images: [{ public_id: "", url: "https://www.naturesnaturalindia.com/media/x.jpg" }],
+  });
+  const r = await runImport(
+    { ...base(), fillEmpty: true, moveExisting: true, replaceLegacyImages: true, commit: true, confirmDb: "nni_test" },
+    deps(),
+  );
+  assert.deepEqual([r.filled.length, r.moved.length, r.replacedImages.length], [1, 1, 1]);
+  assert.equal(String(p.category), String(essential._id));
+  assert.ok(p.sections.length >= 3);
+  assert.equal(p.images.length, 3);
+  assert.equal(p.description, "Mine");
 });
