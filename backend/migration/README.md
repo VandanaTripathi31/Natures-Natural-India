@@ -168,7 +168,9 @@ npm run verify:oils -- --api http://localhost:5000
 `Organic Carrier Oils\` (both RARs extracted into it).
 
 Options: `--fill-empty` (add the client content to EXISTING products only where
-their fields are empty), `--force-similar a,b` (create slugs that were flagged
+their fields are empty), `--move-existing` (move the EXISTING products the Sheet's
+oils match into the Sheet's category when they sit in another one; changes only
+the category, old addresses redirect), `--force-similar a,b` (create slugs that were flagged
 as possible duplicates), `--map-existing almond-oil=organic-sweet-almond-oil`
 (treat a Sheet oil as an existing product instead of creating a duplicate).
 

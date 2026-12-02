@@ -95,6 +95,17 @@ const IMG_RE = /^(.*?)\s*-\s*(\d)\.(jpe?g|png|webp)$/i;
 // wrapper folder named after the archive, and the two archives may sit in
 // different parents, so an exact <root>/<name> path cannot be assumed. If the
 // match itself contains a same-named folder (a doubled wrapper) it descends.
+// A directory entry that is a folder, or a symlink / junction to one.
+function isDir(fs, path, parent, entry) {
+  if (entry.isDirectory()) return true;
+  if (!entry.isSymbolicLink()) return false;
+  try {
+    return fs.statSync(path.join(parent, entry.name)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export function locateFolder(fs, path, root, name, maxDepth = 4) {
   const want = key(name);
   const queue = [[root, 0]];
@@ -107,12 +118,12 @@ export function locateFolder(fs, path, root, name, maxDepth = 4) {
       continue;
     }
     for (const e of entries) {
-      if (!e.isDirectory()) continue;
+      if (!isDir(fs, path, dir, e)) continue;
       const full = path.join(dir, e.name);
       if (key(e.name) === want) {
         let found = full;
         for (;;) {
-          const inner = fs.readdirSync(found, { withFileTypes: true }).find((x) => x.isDirectory() && key(x.name) === want);
+          const inner = fs.readdirSync(found, { withFileTypes: true }).find((x) => isDir(fs, path, found, x) && key(x.name) === want);
           if (!inner) return found;
           found = path.join(found, inner.name);
         }
@@ -132,7 +143,7 @@ export function indexImages(fs, path, imagesDir, tab) {
   const base = locateFolder(fs, path, imagesDir, sub);
   if (!base) return index;
   for (const dir of fs.readdirSync(base, { withFileTypes: true })) {
-    if (!dir.isDirectory()) continue;
+    if (!isDir(fs, path, base, dir)) continue;
     const files = {};
     for (const f of fs.readdirSync(path.join(base, dir.name))) {
       const m = f.match(IMG_RE);
