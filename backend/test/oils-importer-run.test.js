@@ -16,14 +16,18 @@ import { installFakeDb } from "./support/fakeDb.js";
 const allRecords = JSON.parse(
   fs.readFileSync(new URL("../migration/oils/content.json", import.meta.url), "utf8"),
 );
-// The original oils scenarios run on the Essential/Carrier oils (+ the name-only
-// Ayurvedic rows); the Liquid Herbal Extracts have their own tests below.
-const records = allRecords.filter((r) => r.tab !== "Liquid Herbal Extracts");
+// The original oils scenarios run on the Essential/Carrier oils plus two
+// synthetic name-only rows; Liquid Herbal Extracts and Ayurvedic Herbal Oils
+// have their own tests at the end of this file.
+const NAME_ONLY = ["Aloe Vera", "Ashoka Oil"].map((sheetName) => ({
+  tab: "Ayurvedic Herbal Oils", sheetName, docId: null, docUrl: null, missing: "no content document linked in the Sheet (name only)",
+}));
+const records = [...allRecords.filter((r) => r.tab.startsWith("Organic")), ...NAME_ONLY];
 
 // Synthetic image folders mirroring the extracted RARs (incl. the archive's
 // quirks: "Rosehip Seed Oi" folder, "Frangipani Oil -1.jpeg" names, plus the
 // Cade Oil / Agarwood Oil folders that have images but no importable content).
-function makeImagesDir({ liquid = false } = {}) {
+function makeImagesDir({ liquid = false, ayurvedic = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "oilimgs-"));
   const add = (tab, folder, base) => {
     const dir = path.join(root, TABS[tab].imageFolder, folder);
@@ -42,10 +46,18 @@ function makeImagesDir({ liquid = false } = {}) {
     const name = titleCase(r.sheetName);
     add(r.tab, name, name);
   }
+  // Ayurvedic Herbal Oils: folders "<Name> Ayurvedic Herbal Oil" (Sheet spells two names differently)
+  for (const r of ayurvedic ? allRecords.filter((x) => x.tab === "Ayurvedic Herbal Oils") : []) {
+    const stem = r.sheetName.replace(/ Oil$/, "").replace("Dhanavantara", "Dhanvantara").replace("Mahamasha", "Mahanasha");
+    const folder = `${stem} Ayurvedic Herbal Oil`;
+    const dir = path.join(root, TABS[r.tab].imageFolder, folder);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const n of [1, 2, 3]) fs.writeFileSync(path.join(dir, `${folder}-${n}.jpeg`), "x");
+  }
   return root;
 }
 const IMAGES = makeImagesDir();
-const IMAGES_WITH_LIQUID = makeImagesDir({ liquid: true });
+const IMAGES_WITH_LIQUID = makeImagesDir({ liquid: true, ayurvedic: true });
 
 function fakeCloudinary({ existing = [], failFor = [] } = {}) {
   const uploads = [];
@@ -74,6 +86,7 @@ function setup({ withCategories = true } = {}) {
     db.add(Category, { name: "Organic Essential Oil", slug: "organic-essential-oil", isActive: true });
     db.add(Category, { name: "Organic Carrier Oil", slug: "organic-carrier-oil", isActive: true });
     db.add(Category, { name: "Liquid Herbals Extracts", slug: "liquid-herbals-extracts", isActive: true });
+    db.add(Category, { name: "Ayurvedic Herbal Oil", slug: "ayurvedic-herbal-oil", isActive: true });
   }
   return db;
 }
@@ -85,11 +98,11 @@ const base = () => ({
 });
 const deps = (extra = {}) => ({ Product, Category, dbName: "nni_test", cloudinary: fakeCloudinary(), ...extra });
 
-test("dry run: 38 to create, 29 name-only rows, Cade + Agarwood pending, nothing written", async () => {
+test("dry run: 38 to create, 2 name-only rows, Cade + Agarwood pending, nothing written", async () => {
   const db = setup();
   const report = await runImport(base(), deps());
   assert.equal(report.create.length, 38);
-  assert.equal(report.nameOnly.length, 29);
+  assert.equal(report.nameOnly.length, 2);
   assert.deepEqual(report.problems, []);
   assert.equal(report.pending.length, 2);
   assert.ok(report.pending.some((p) => p.startsWith("Cade Oil")));
@@ -422,21 +435,23 @@ test("--replace-legacy-images combines with --fill-empty and --move-existing in 
   assert.equal(p.description, "Mine");
 });
 
-test("Liquid Herbal Extracts: dry run lists 23, Lemon/Papaya pending; commit creates them in their own category", async () => {
+test("Liquid Herbal Extracts + Ayurvedic Herbal Oils: 88 products, unreadable docs pending, own categories", async () => {
   const db = setup();
   const full = { ...base(), records: allRecords, imagesDir: IMAGES_WITH_LIQUID };
   const dry = await runImport(full, deps());
-  assert.equal(dry.create.length, 61);
+  assert.equal(dry.create.length, 88);
   assert.deepEqual(dry.problems, []);
   assert.ok(dry.pending.some((p) => p.startsWith("Lemon Extract")));
   assert.ok(dry.pending.some((p) => p.startsWith("Papaya Extract")));
-  assert.equal(dry.nameOnly.length, 29);
+  assert.ok(dry.pending.some((p) => p.startsWith("Bilva Oil")));
+  assert.ok(dry.pending.some((p) => p.startsWith("Mahamasha Oil")));
+  assert.equal(dry.nameOnly.length, 0);
 
   const cloud = fakeCloudinary();
   const r = await runImport({ ...full, commit: true, confirmDb: "nni_test" }, deps({ cloudinary: cloud }));
-  assert.equal(r.created.length, 61);
+  assert.equal(r.created.length, 88);
   assert.deepEqual(r.failures, []);
-  assert.equal(cloud.uploads.length, 61 * 3);
+  assert.equal(cloud.uploads.length, 88 * 3);
   const cats = Object.fromEntries(db.all(Category).map((c) => [String(c._id), c.slug]));
   const liquid = db.all(Product).filter((p) => cats[String(p.category)] === "liquid-herbals-extracts");
   assert.equal(liquid.length, 23);
@@ -445,5 +460,10 @@ test("Liquid Herbal Extracts: dry run lists 23, Lemon/Papaya pending; commit cre
   assert.equal(heena.images.length, 3);
   assert.ok(heena.sections.length >= 3);
   assert.ok(heena.metaDescription.length > 0);
-  assert.ok(!db.all(Product).some((p) => /lemon|papaya/i.test(p.slug)));
+  assert.ok(!db.all(Product).some((p) => /lemon|papaya|bilva|mahamasha/i.test(p.slug)));
+  const ayu = db.all(Product).filter((p) => cats[String(p.category)] === "ayurvedic-herbal-oil");
+  assert.equal(ayu.length, 27);
+  const dhan = ayu.find((p) => p.slug === "dhanavantara-oil");
+  assert.ok(dhan && dhan.images.length === 3, "Dhanavantara maps to the 'Dhanvantara' image folder");
+  assert.ok(ayu.find((p) => p.slug === "coconut-oil").images.length === 3);
 });
