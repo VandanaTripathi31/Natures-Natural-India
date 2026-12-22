@@ -97,8 +97,8 @@ function validateSeoFields(body) {
     return "Meta title cannot exceed 70 characters";
   }
 
-  if (metaDescription && String(metaDescription).length > 255) {
-    return "Meta description cannot exceed 255 characters";
+  if (metaDescription && String(metaDescription).length > 320) {
+    return "Meta description cannot exceed 320 characters";
   }
 
   if (metaKeywords && String(metaKeywords).length > 255) {

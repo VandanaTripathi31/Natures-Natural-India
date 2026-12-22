@@ -13,13 +13,18 @@ const records = JSON.parse(
 );
 const readable = records.filter((r) => !r.missing);
 
-test("content.json: 93 sheet rows (39 with docs, 54 name-only), Cade Oil pending, 38 importable", () => {
+test("content.json: 93 sheet rows (64 with docs, 29 name-only), 3 docs unreadable, 61 importable", () => {
   assert.equal(records.length, 93);
-  assert.deepEqual(records.filter((r) => r.missing && r.docId).map((r) => r.sheetName), ["Cade Oil"]);
-  assert.equal(records.filter((r) => r.missing && !r.docId).length, 54);
-  assert.equal(readable.length, 38);
+  assert.deepEqual(
+    records.filter((r) => r.missing && r.docId).map((r) => r.sheetName),
+    ["Cade Oil", "Lemon Extract", "Papaya Extract"],
+  );
+  assert.equal(records.filter((r) => r.missing && !r.docId).length, 29);
+  assert.equal(readable.length, 61);
   assert.equal(records.filter((r) => r.tab === "Organic Essential Oils").length, 24);
   assert.equal(records.filter((r) => r.tab === "Organic Carrier Oils").length, 15);
+  assert.equal(records.filter((r) => r.tab === "Liquid Herbal Extracts").length, 25);
+  assert.equal(readable.filter((r) => r.tab === "Liquid Herbal Extracts").length, 23);
 });
 
 test("names → unique, URL-safe slugs", () => {

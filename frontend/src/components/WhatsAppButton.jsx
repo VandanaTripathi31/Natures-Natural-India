@@ -1,7 +1,7 @@
 "use client";
 
 const NUMBER = "919711003901";
-const MESSAGE = "Hello, I have a question about your products.";
+const MESSAGE = "Hello, I would like to get the price of your products.";
 
 export default function WhatsAppButton() {
   if (!NUMBER) return null;
@@ -13,7 +13,7 @@ export default function WhatsAppButton() {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="Chat on WhatsApp"
+      aria-label="Get Price on WhatsApp"
       style={{
         // Bottom-right corner, stacked above "Get Bulk Quote" (bottom:98)
         // and back-to-top (bottom:28) so none overlap.
@@ -24,7 +24,7 @@ export default function WhatsAppButton() {
         display: "flex",
         alignItems: "center",
         gap: "0px",
-        padding: "6px 26px 6px 6px",
+        padding: "3px 16px 3px 3px",
         borderRadius: "9999px",
         background: "linear-gradient(135deg, #2fce5a 0%, #25b350 100%)",
         boxShadow: "0 6px 20px rgba(0, 0, 0, 0.22)",
@@ -45,13 +45,13 @@ export default function WhatsAppButton() {
         style={{
           flexShrink: 0,
           position: "relative",
-          width: "54px",
-          height: "54px",
-          marginRight: "14px",
+          width: "38px",
+          height: "38px",
+          marginRight: "8px",
           filter: "drop-shadow(0 3px 6px rgba(0,0,0,0.25))",
         }}
       >
-        <svg width="54" height="54" viewBox="0 0 58 58">
+        <svg width="38" height="38" viewBox="0 0 58 58">
           {/* White speech-bubble backing shape (circle + small tail) */}
           <path
             d="M29 2C14.09 2 2 14.09 2 29c0 4.72 1.22 9.15 3.36 13.01L2 56l14.32-3.28A26.86 26.86 0 0029 56c14.91 0 27-12.09 27-27S43.91 2 29 2z"
@@ -79,29 +79,29 @@ export default function WhatsAppButton() {
         style={{
           display: "flex",
           flexDirection: "column",
-          lineHeight: 1.2,
+          lineHeight: 1.15,
           whiteSpace: "nowrap",
         }}
       >
         <span
           style={{
             color: "#ffffff",
-            fontWeight: 800,
-            fontSize: "20px",
-            letterSpacing: "0.2px",
+            fontWeight: 700,
+            fontSize: "11px",
+            opacity: 0.95,
           }}
         >
-          WhatsApp
+          Get Price on
         </span>
         <span
           style={{
             color: "#ffffff",
-            fontWeight: 700,
-            fontSize: "14px",
-            opacity: 0.95,
+            fontWeight: 800,
+            fontSize: "15px",
+            letterSpacing: "0.1px",
           }}
         >
-          Chat to Expert
+          WhatsApp
         </span>
       </span>
     </a>

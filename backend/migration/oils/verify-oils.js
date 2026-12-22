@@ -16,7 +16,7 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
-import { TABS, buildPayload, key, slugify, titleCase } from "./lib.js";
+import { IMPORT_TABS, TABS, buildPayload, key, slugify, titleCase } from "./lib.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -44,7 +44,8 @@ export async function runVerify({ api, records, fetchFn = fetch, checkImages = t
   const categories = (await getJson(fetchFn, `${base}/api/public/categories`)).categories ?? [];
   const catSlugs = categories.map((c) => c.slug);
   const listings = {};
-  for (const tab of ["Organic Essential Oils", "Organic Carrier Oils"]) {
+  const tabsInUse = IMPORT_TABS.filter((t) => records.some((r) => r.tab === t && !r.missing));
+  for (const tab of tabsInUse) {
     const slug = TABS[tab].categorySlug;
     if (!catSlugs.includes(slug)) {
       fail(`category "${slug}" is missing from /api/public/categories (the Oils menu would not show it)`);
@@ -71,20 +72,20 @@ export async function runVerify({ api, records, fetchFn = fetch, checkImages = t
   for (const rec of importable) {
     const name = titleCase(rec.sheetName);
     const expectedCat = TABS[rec.tab].categorySlug;
-    const otherCat = Object.keys(listings).find((s) => s !== expectedCat);
     const wantedSlug = aliases[slugify(name)] ?? slugify(name);
     const find = (list) => list.find((p) => p.slug === wantedSlug || (!aliases[slugify(name)] && key(p.name) === key(name)));
+    const otherCat = Object.keys(listings).find((s) => s !== expectedCat && find(listings[s]));
     const hit = find(listings[expectedCat]);
     const row = { name, expectedCat, ok: true, notes: [] };
     if (!hit) {
       row.ok = false;
-      row.notes.push(find(listings[otherCat]) ? `found under WRONG category ${otherCat}` : "not found in its category listing");
-      if (find(listings[otherCat])) fail(`${name}: appears under the wrong category (${otherCat})`);
+      row.notes.push(otherCat ? `found under WRONG category ${otherCat}` : "not found in its category listing");
+      if (otherCat) fail(`${name}: appears under the wrong category (${otherCat})`);
       else fail(`${name}: not found under ${expectedCat}`);
       result.checks.push(row);
       continue;
     }
-    if (find(listings[otherCat])) fail(`${name}: also appears under ${otherCat}`);
+    if (otherCat) fail(`${name}: also appears under ${otherCat}`);
     let detail;
     try {
       detail = (await getJson(fetchFn, `${base}/api/public/products/${hit.slug}`)).product;

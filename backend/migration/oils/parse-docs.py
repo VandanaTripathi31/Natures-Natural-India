@@ -62,7 +62,7 @@ class P(HTMLParser):
 def text(runs): return re.sub(r'[ \t ]+', ' ', ''.join(r[0] for r in runs)).strip()
 def clean(t): return re.sub(r'[ \t]*\n[ \t]*', '\n', re.sub(r'[ \t ]+', ' ', t)).strip()
 
-def parse(path, name):
+def parse(path, name, new=False):
     src = open(path, encoding='utf-8').read()
     bold = set(re.findall(r'\.(c\d+)\{[^}]*font-weight:700', src))
     p = P(bold); p.feed(src)
@@ -84,20 +84,31 @@ def parse(path, name):
         if b['tag'] == 'list':
             items = [clean(text(i['runs'])) for i in b['items']]
             items = [i for i in items if i]
+            # Overview list of "Label: value" lines = rows block (Liquid/Ayurvedic docs)
+            kv = [re.match(r'^([A-Za-z][A-Za-z &/()\-]{2,40}):\s*(\S.*)$', i) for i in items]
+            if new and items and cur is not None and cur['heading'].lower().startswith('overview') and all(kv):
+                add({'type': 'rows', 'rows': [{'label': m.group(1).title().replace('Of', 'of'), 'value': m.group(2).strip()} for m in kv]}); continue
             if items: add({'type': 'list', 'items': items})
             continue
         runs = b['runs']; t = clean(''.join(r[0] for r in runs))
         if not t: continue
-        if re.match(r'^Title\s*-', t): out['metaTitle'] = clean(re.sub(r'^Title\s*-\s*', '', t)); continue
+        if re.match(r'^Title\s*[-–—:]' if new else r'^Title\s*-', t): out['metaTitle'] = clean(re.sub(r'^Title\s*[-–—:]\s*', '', t)); continue
         if re.match(r'^Description\s*:', t): out['metaDescription'] = clean(re.sub(r'^Description\s*:\s*', '', t)); continue
         tag = b['tag']; flat = re.sub(r'[^a-z0-9]', '', t.lower())
         if tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
             if flat == nname and out['h1'] is None and cur is None: out['h1'] = t; continue
+            # first heading after the meta lines is the page title even when the doc spells the
+            # name differently from the Sheet (reported, never renamed)
+            if new and tag == 'h1' and out['h1'] is None and cur is None and not out['intro'] and out['metaTitle'] is not None:
+                out['h1'] = t; warnings.append('doc title %r differs from Sheet name %r' % (t, name)); continue
             if tag in ('h1', 'h2') or re.match(r'^(Uses of|Why Choose|Global Supplier|Certificate on Demand|Overview)', t, re.I): new_section(re.sub(r'\s+', ' ', t), 2)
             else:
                 st = re.sub(r'^[••\-\*]\s*', '', t)
                 add({'type': 'subheading', 'text': st})
             continue
+        # "Global Supplier of X -" (plain paragraph ending in a dash) = section heading
+        m = re.match(r'^(Global (?:Supplier|Manufacturer)[^\n]*?)\s*[-–—]+\s*$', t)
+        if new and m: new_section(m.group(1).strip(), 2); continue
         # bare "Overview" paragraph
         if t.lower() == 'overview': new_section('Overview', 2); continue
         # "Heading --\ntext" bold-led paragraph (Spike Lavender style)
@@ -114,6 +125,9 @@ def parse(path, name):
             if cur and cur['blocks'] and cur['blocks'][-1]['type'] == 'rows': cur['blocks'][-1]['rows'] += rows
             else: add({'type': 'rows', 'rows': rows})
             continue
+        # "1. Skincare ..." bold numbered line = sub-heading inside Uses
+        if new and cur is not None and re.match(r'^\d+\.\s', t) and len(t) < 90 and all(r[1] for r in runs if r[0].strip()):
+            add({'type': 'subheading', 'text': t}); continue
         # lone bold line = heading-like paragraph
         if all(r[1] for r in runs if r[0].strip()) and len(t) < 90 and '\n' not in t and not t.endswith('.'):
             new_section(t, 2); continue
@@ -129,7 +143,7 @@ if __name__ == '__main__':
     docs, links, dest = sys.argv[1:4]
     links = json.load(open(links)); res = []
     for tab, rows in links.items():
-        pre = 'Ess' if 'Essential' in tab else 'Car'
+        pre = ('Ess' if 'Essential' in tab else 'Liq' if 'Liquid' in tab else 'Ayu' if 'Ayurvedic' in tab else 'Car')
         for name, url in rows:
             if not url:
                 # Sheet row with a product name but NO content document linked.
@@ -140,7 +154,10 @@ if __name__ == '__main__':
             fn = os.path.join(docs, f"{pre}_{re.sub(r'[^a-z0-9]+', '_', name.lower())}.html")
             rec = {'tab': tab, 'sheetName': name, 'docId': re.search(r'/d/([A-Za-z0-9_-]+)', url).group(1), 'docUrl': url}
             if os.path.exists(fn) and 'Google Docs' not in open(fn, encoding='utf-8', errors='replace').read(3000) and not name.lower().startswith('cade'):
-                rec.update(parse(fn, name))
+                rec.update(parse(fn, name, new=pre in ('Liq', 'Ayu')))
+                if not rec['sections'] and not rec['intro']:
+                    rec = {k: v for k, v in rec.items() if k in ('tab', 'sheetName', 'docId', 'docUrl')}
+                    rec['missing'] = 'source document not readable (not shared publicly / no content)'
             else:
                 rec['missing'] = 'source document not readable (deleted/removed)'
             res.append(rec)
