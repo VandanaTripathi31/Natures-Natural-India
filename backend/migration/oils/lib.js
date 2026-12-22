@@ -79,7 +79,9 @@ export const TABS = {
   // documents is reported as name-only, never imported.
   "Ayurvedic Herbal Oils": {
     categorySlug: "ayurvedic-herbal-oil",
-    imageFolder: "Ayurvedic Herbal oil (A-Z) NNI", // supplied, content not yet in the Sheet
+    imageFolder: "Ayurvedic Herbal oil (A-Z) NNI",
+    // product folders are named "<Name> Ayurvedic Herbal Oil" (files "<same>-1.jpeg")
+    imageFolderSuffix: "Ayurvedic Herbal Oil",
   },
   "Liquid Herbal Extracts": {
     categorySlug: "liquid-herbals-extracts",
@@ -89,7 +91,11 @@ export const TABS = {
 };
 
 // Tabs whose products are imported (content documents + images supplied).
-export const IMPORT_TABS = ["Organic Essential Oils", "Organic Carrier Oils", "Liquid Herbal Extracts"];
+export const IMPORT_TABS = ["Organic Essential Oils", "Organic Carrier Oils", "Liquid Herbal Extracts", "Ayurvedic Herbal Oils"];
+
+// Sheet name (normalised, without trailing "oil") -> spelling used on the image folder.
+// The client spelt these two differently in the Sheet and in the image archive.
+const FOLDER_NAME_ALIASES = { dhanavantara: "dhanvantara", mahamasha: "mahanasha" };
 
 export const CLOUDINARY_FOLDER = "naturesnational/oils";
 const IMG_RE = /^(.*?)\s*-\s*(\d)\.(jpe?g|png|webp)$/i;
@@ -153,9 +159,16 @@ export function indexImages(fs, path, imagesDir, tab) {
       const m = f.match(IMG_RE);
       if (m) files[m[2]] = path.join(base, dir.name, f);
     }
-    index.set(key(dir.name), { folder: dir.name, files });
+    index.set(imageKeyOf(tab, dir.name), { folder: dir.name, files });
   }
   return index;
+}
+
+// The key an image folder is indexed under (folder name without the tab's suffix).
+export function imageKeyOf(tab, folderName) {
+  const suffix = TABS[tab]?.imageFolderSuffix;
+  const k = key(folderName);
+  return suffix && k.endsWith(key(suffix)) ? k.slice(0, -key(suffix).length) : k;
 }
 
 // Match a record's name to an image folder. Tolerates the archive's typo'd
@@ -163,6 +176,8 @@ export function indexImages(fs, path, imagesDir, tab) {
 export function findFolder(index, name) {
   const k = key(name);
   if (index.has(k)) return index.get(k);
+  const bare = k.replace(/oil$/, "");
+  for (const c of [bare, FOLDER_NAME_ALIASES[bare]]) if (c && index.has(c)) return index.get(c);
   for (const [fk, v] of index) {
     if (k.startsWith(fk) && k.length - fk.length <= 1) return v;
   }

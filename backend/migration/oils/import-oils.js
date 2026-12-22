@@ -74,6 +74,7 @@ import {
   buildPayload,
   findFolder,
   hashOf,
+  imageKeyOf,
   indexImages,
   isLegacyImageUrl,
   key,
@@ -253,7 +254,7 @@ export async function runImport(options, deps = {}) {
       const hasRecord = records.some(
         (r) =>
           r.tab === tabName &&
-          findFolder(new Map([[key(v.folder), v]]), titleCase(r.sheetName)),
+          findFolder(new Map([[imageKeyOf(tabName, v.folder), v]]), titleCase(r.sheetName)),
       );
       if (!hasRecord)
         report.pending.push(

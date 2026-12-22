@@ -13,14 +13,15 @@ const records = JSON.parse(
 );
 const readable = records.filter((r) => !r.missing);
 
-test("content.json: 93 sheet rows (64 with docs, 29 name-only), 3 docs unreadable, 61 importable", () => {
+test("content.json: 93 sheet rows, all with docs, 5 docs unreadable, 88 importable", () => {
   assert.equal(records.length, 93);
   assert.deepEqual(
     records.filter((r) => r.missing && r.docId).map((r) => r.sheetName),
-    ["Cade Oil", "Lemon Extract", "Papaya Extract"],
+    ["Cade Oil", "Lemon Extract", "Papaya Extract", "Bilva Oil", "Mahamasha Oil"],
   );
-  assert.equal(records.filter((r) => r.missing && !r.docId).length, 29);
-  assert.equal(readable.length, 61);
+  assert.equal(records.filter((r) => r.missing && !r.docId).length, 0);
+  assert.equal(readable.length, 88);
+  assert.equal(readable.filter((r) => r.tab === "Ayurvedic Herbal Oils").length, 27);
   assert.equal(records.filter((r) => r.tab === "Organic Essential Oils").length, 24);
   assert.equal(records.filter((r) => r.tab === "Organic Carrier Oils").length, 15);
   assert.equal(records.filter((r) => r.tab === "Liquid Herbal Extracts").length, 25);

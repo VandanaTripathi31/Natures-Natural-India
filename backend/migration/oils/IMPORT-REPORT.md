@@ -114,22 +114,20 @@ npm run import:oils -- --images-dir "C:\oil-images" --fill-empty --move-existing
 npm run verify:oils -- --api http://localhost:5000 --alias almond-oil=organic-sweet-almond-oil
 ```
 
-## Update — Liquid Herbal Extracts (22 Dec 2026)
+## Update — Liquid Herbal Extracts and Ayurvedic Herbal Oils (22 Dec 2026)
 
-The client supplied the Liquid Herbal Extracts images (`Liquid_Herbal_Extract.zip`, 25 folders x 3 JPEG = 75) and filled the Sheet tab with one Google Doc link per product.
+The client filled both Sheet tabs with one Google Doc per product and supplied the images (`Liquid_Herbal_Extract.zip`: 25 folders x 3; `Ayurvedic_Herbal_oil_A-Z_NNI.zip`: 29 folders x 3).
 
-| Item | Count |
-|---|---|
-| Sheet rows (Liquid Herbal Extracts) | 25 |
-| Content documents readable | 23 |
-| Documents NOT readable (not shared with "anyone with the link", HTTP 401) | 2 — **Lemon Extract, Papaya Extract** (nothing imported, nothing invented) |
-| Images mapped (23 x 3) | 69 (primary = -1); Lemon/Papaya images are supplied but wait for their content |
-| Importable now | 23, category `liquid-herbals-extracts` |
+| Tab | Sheet rows | Documents readable | Not readable | Importable | Images |
+|---|---|---|---|---|---|
+| Liquid Herbal Extracts | 25 | 23 | Lemon Extract, Papaya Extract | 23 | 69 |
+| Ayurvedic Herbal Oils | 29 | 27 | Bilva Oil, Mahamasha Oil | 27 | 81 |
+
+The 4 unreadable documents are not shared as "anyone with the link" (HTTP 401): nothing was imported or invented for them; their images are supplied and wait for the content. **All products importable now: 88** (23 Essential, 15 Carrier, 23 Liquid, 27 Ayurvedic).
 
 Things for the client to check (nothing was changed in their text):
-- **Heena Extract**: the Sheet and the image folder say "Heena", the document itself says "Henna Extract" (title/meta use "Henna"). The product keeps the Sheet name (`/heena-extract.html`); rename in the admin panel if "Henna" is wanted.
-- **Neem Extract**: the document ends after "Certificate on Demand" (no Uses / Why Choose sections), so the page has 3 sections.
-- **Neem Extract** meta title reads "BulkNeem Extract ..." (missing space in the source document).
-- 8 documents have a meta description of 278–305 characters (Pomegranate, Raspberry, Sage, Spearmint, Strawberry, Vanilla, Watermelon, White Tea). The product meta-description limit was raised from 255 to 320 characters so they are stored as written; search engines show roughly the first 160.
-- The Sheet does not say whether a product belongs to the *water-soluble* or *oil-soluble* sub-category, so all 23 go to the parent category `liquid-herbals-extracts`.
-- Ayurvedic Herbal Oils: images supplied (29 folders) but the Sheet tab still has names only (no content, no documents) — not imported yet.
+- Names spelt differently in the Sheet and the document/image folder: **Heena Extract** (doc: "Henna Extract"), **Aloe Vera** (doc title typo "Aloe Vesra Extract"), **Dhanavantara Oil** (doc and image folder: "Dhanvantara"), Mahamasha Oil (image folder: "Mahanasha"). Products keep the Sheet name and slug; rename in the admin panel if wanted.
+- **Neem Extract**: the document ends after "Certificate on Demand" (3 sections), and its meta title reads "BulkNeem Extract ..." (missing space).
+- 8 Liquid documents have a meta description of 278-305 characters; the product meta-description limit was raised from 255 to 320 so they are stored as written (search engines show roughly the first 160).
+- The Sheet does not say whether a Liquid product is water-soluble or oil-soluble, so all go to the parent category `liquid-herbals-extracts`.
+- Agarwood Oil (images only, no Sheet row) and Cade Oil (document deleted) are still pending.
