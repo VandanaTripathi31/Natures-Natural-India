@@ -9,8 +9,9 @@
 //   Apply (all of these are required):
 //     npm run import:oils -- --images-dir "C:\oil-images" --confirm-db <database name>
 //
-//   --images-dir <dir>  folder holding "Organic Essential Oils/" and
-//                       "Organic Carrier Oils/" (the extracted RAR archives).
+//   --images-dir <dir>  folder holding "Organic Essential Oils/",
+//                       "Organic Carrier Oils/" and "Liquid Herbal Extract/"
+//                       (the extracted archives).
 //                       REQUIRED for --commit.
 //   --commit            actually write. Also requires --confirm-db and MONGO_URI
 //                       (and Cloudinary credentials). Refuses to run if the
@@ -67,6 +68,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import {
+  IMPORT_TABS,
   CLOUDINARY_FOLDER,
   TABS,
   buildPayload,
@@ -157,7 +159,7 @@ export async function runImport(options, deps = {}) {
     if (!dbReady) throw new ImportRefusal("--commit needs a database connection (MONGO_URI is not set).");
     if (!imagesDir || !fs.existsSync(imagesDir)) {
       throw new ImportRefusal(
-        "--commit needs --images-dir pointing at the extracted images (the folder containing 'Organic Essential Oils' and 'Organic Carrier Oils').",
+        "--commit needs --images-dir pointing at the extracted images (the folder containing 'Organic Essential Oils', 'Organic Carrier Oils' and 'Liquid Herbal Extract').",
       );
     }
     if (!confirmDb) {
@@ -176,7 +178,8 @@ export async function runImport(options, deps = {}) {
   const imageIndex = {};
   for (const tab of Object.keys(TABS)) imageIndex[tab] = indexImages(fs, path, imagesDir, tab);
   if (imagesDir && fs.existsSync(imagesDir)) {
-    for (const tab of ["Organic Essential Oils", "Organic Carrier Oils"]) {
+    const importable = new Set(records.filter((r) => !r.missing).map((r) => r.tab));
+    for (const tab of IMPORT_TABS.filter((t) => importable.has(t))) {
       if (imageIndex[tab].size === 0) {
         const top = fs.readdirSync(imagesDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
         report.problems.push(
@@ -194,7 +197,7 @@ export async function runImport(options, deps = {}) {
 
   const categories = {};
   if (dbReady) {
-    for (const t of ["Organic Essential Oils", "Organic Carrier Oils"]) {
+    for (const t of IMPORT_TABS) {
       const slug = TABS[t].categorySlug;
       categories[slug] = await Category.findOne({ slug }).select("_id name slug");
     }
@@ -239,13 +242,13 @@ export async function runImport(options, deps = {}) {
     if (missingImages.length) report.problems.push(`${name}: missing images ${missingImages.join(", ")}`);
     const payload = buildPayload(rec);
     if (payload.metaTitle && payload.metaTitle.length > 70) report.problems.push(`${name}: metaTitle > 70 chars`);
-    if (payload.metaDescription && payload.metaDescription.length > 255)
-      report.problems.push(`${name}: metaDescription > 255 chars`);
+    if (payload.metaDescription && payload.metaDescription.length > 320)
+      report.problems.push(`${name}: metaDescription > 320 chars`);
     work.push({ rec, name, slug, categorySlug: tab.categorySlug, folder, payload, missingImages });
   }
 
   // Image folders with no Sheet row (Agarwood Oil) stay pending.
-  for (const tabName of ["Organic Essential Oils", "Organic Carrier Oils"]) {
+  for (const tabName of IMPORT_TABS) {
     for (const [, v] of imageIndex[tabName]) {
       const hasRecord = records.some(
         (r) =>

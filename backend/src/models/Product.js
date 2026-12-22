@@ -68,7 +68,7 @@ const productSchema = new mongoose.Schema(
       trim: true,
       // Raised from 160: the client's supplied carrier-oil descriptions are
       // 206–220 characters and must be stored verbatim (matches Blog model).
-      maxlength: [255, "Meta description cannot exceed 255 characters"],
+      maxlength: [320, "Meta description cannot exceed 320 characters"],
     },
     metaKeywords: {
       type: String,

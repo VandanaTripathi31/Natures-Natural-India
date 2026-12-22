@@ -13,14 +13,17 @@ import { ImportRefusal, runImport } from "../migration/oils/import-oils.js";
 import { TABS, isLegacyImageUrl, slugify, titleCase } from "../migration/oils/lib.js";
 import { installFakeDb } from "./support/fakeDb.js";
 
-const records = JSON.parse(
+const allRecords = JSON.parse(
   fs.readFileSync(new URL("../migration/oils/content.json", import.meta.url), "utf8"),
 );
+// The original oils scenarios run on the Essential/Carrier oils (+ the name-only
+// Ayurvedic rows); the Liquid Herbal Extracts have their own tests below.
+const records = allRecords.filter((r) => r.tab !== "Liquid Herbal Extracts");
 
 // Synthetic image folders mirroring the extracted RARs (incl. the archive's
 // quirks: "Rosehip Seed Oi" folder, "Frangipani Oil -1.jpeg" names, plus the
 // Cade Oil / Agarwood Oil folders that have images but no importable content).
-function makeImagesDir() {
+function makeImagesDir({ liquid = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "oilimgs-"));
   const add = (tab, folder, base) => {
     const dir = path.join(root, TABS[tab].imageFolder, folder);
@@ -34,9 +37,15 @@ function makeImagesDir() {
     else add(r.tab, name, name);
   }
   add("Organic Essential Oils", "Agarwood Oil", "Agarwood Oil");
+  // Liquid Herbal Extracts: every Sheet row incl. the two whose doc is not shared
+  for (const r of liquid ? allRecords.filter((x) => x.tab === "Liquid Herbal Extracts") : []) {
+    const name = titleCase(r.sheetName);
+    add(r.tab, name, name);
+  }
   return root;
 }
 const IMAGES = makeImagesDir();
+const IMAGES_WITH_LIQUID = makeImagesDir({ liquid: true });
 
 function fakeCloudinary({ existing = [], failFor = [] } = {}) {
   const uploads = [];
@@ -64,6 +73,7 @@ function setup({ withCategories = true } = {}) {
   if (withCategories) {
     db.add(Category, { name: "Organic Essential Oil", slug: "organic-essential-oil", isActive: true });
     db.add(Category, { name: "Organic Carrier Oil", slug: "organic-carrier-oil", isActive: true });
+    db.add(Category, { name: "Liquid Herbals Extracts", slug: "liquid-herbals-extracts", isActive: true });
   }
   return db;
 }
@@ -75,11 +85,11 @@ const base = () => ({
 });
 const deps = (extra = {}) => ({ Product, Category, dbName: "nni_test", cloudinary: fakeCloudinary(), ...extra });
 
-test("dry run: 38 to create, 54 name-only rows, Cade + Agarwood pending, nothing written", async () => {
+test("dry run: 38 to create, 29 name-only rows, Cade + Agarwood pending, nothing written", async () => {
   const db = setup();
   const report = await runImport(base(), deps());
   assert.equal(report.create.length, 38);
-  assert.equal(report.nameOnly.length, 54);
+  assert.equal(report.nameOnly.length, 29);
   assert.deepEqual(report.problems, []);
   assert.equal(report.pending.length, 2);
   assert.ok(report.pending.some((p) => p.startsWith("Cade Oil")));
@@ -410,4 +420,30 @@ test("--replace-legacy-images combines with --fill-empty and --move-existing in 
   assert.ok(p.sections.length >= 3);
   assert.equal(p.images.length, 3);
   assert.equal(p.description, "Mine");
+});
+
+test("Liquid Herbal Extracts: dry run lists 23, Lemon/Papaya pending; commit creates them in their own category", async () => {
+  const db = setup();
+  const full = { ...base(), records: allRecords, imagesDir: IMAGES_WITH_LIQUID };
+  const dry = await runImport(full, deps());
+  assert.equal(dry.create.length, 61);
+  assert.deepEqual(dry.problems, []);
+  assert.ok(dry.pending.some((p) => p.startsWith("Lemon Extract")));
+  assert.ok(dry.pending.some((p) => p.startsWith("Papaya Extract")));
+  assert.equal(dry.nameOnly.length, 29);
+
+  const cloud = fakeCloudinary();
+  const r = await runImport({ ...full, commit: true, confirmDb: "nni_test" }, deps({ cloudinary: cloud }));
+  assert.equal(r.created.length, 61);
+  assert.deepEqual(r.failures, []);
+  assert.equal(cloud.uploads.length, 61 * 3);
+  const cats = Object.fromEntries(db.all(Category).map((c) => [String(c._id), c.slug]));
+  const liquid = db.all(Product).filter((p) => cats[String(p.category)] === "liquid-herbals-extracts");
+  assert.equal(liquid.length, 23);
+  const heena = liquid.find((p) => p.slug === "heena-extract");
+  assert.ok(heena, "sheet name Heena Extract is kept (doc spells it Henna)");
+  assert.equal(heena.images.length, 3);
+  assert.ok(heena.sections.length >= 3);
+  assert.ok(heena.metaDescription.length > 0);
+  assert.ok(!db.all(Product).some((p) => /lemon|papaya/i.test(p.slug)));
 });

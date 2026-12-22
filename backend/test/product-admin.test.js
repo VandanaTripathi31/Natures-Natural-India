@@ -124,10 +124,10 @@ test("validators: create requires name+category, caps SEO lengths, parses conten
   let r = await call(validateCreateProduct, createProduct, { body: { name: "A" }, files: [] });
   assert.equal(r.statusCode, 400);
   r = await call(validateCreateProduct, createProduct, {
-    body: { name: "Almond Oil", category: String(categoryId), metaDescription: "x".repeat(256) },
+    body: { name: "Almond Oil", category: String(categoryId), metaDescription: "x".repeat(321) },
   });
   assert.equal(r.statusCode, 400);
-  assert.match(r.body.message, /255/);
+  assert.match(r.body.message, /320/);
   r = await call(validateCreateProduct, createProduct, {
     body: { name: "Almond Oil", category: String(categoryId), sections: "[{bad" },
   });

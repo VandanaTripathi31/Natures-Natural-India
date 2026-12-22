@@ -75,17 +75,21 @@ export const TABS = {
     categorySlug: "organic-carrier-oil",
     imageFolder: "Organic Carrier Oils",
   },
-  // Name-only tabs (no content documents, no images yet): reported, never
-  // imported. Slugs are the existing categories on the live site.
+  // Slugs are the existing categories on the live site. A tab with no content
+  // documents is reported as name-only, never imported.
   "Ayurvedic Herbal Oils": {
     categorySlug: "ayurvedic-herbal-oil",
-    imageFolder: null,
+    imageFolder: "Ayurvedic Herbal oil (A-Z) NNI", // supplied, content not yet in the Sheet
   },
   "Liquid Herbal Extracts": {
     categorySlug: "liquid-herbals-extracts",
-    imageFolder: null,
+    // the client's archive folder is named "Liquid Herbal Extract" (singular)
+    imageFolder: "Liquid Herbal Extract",
   },
 };
+
+// Tabs whose products are imported (content documents + images supplied).
+export const IMPORT_TABS = ["Organic Essential Oils", "Organic Carrier Oils", "Liquid Herbal Extracts"];
 
 export const CLOUDINARY_FOLDER = "naturesnational/oils";
 const IMG_RE = /^(.*?)\s*-\s*(\d)\.(jpe?g|png|webp)$/i;
