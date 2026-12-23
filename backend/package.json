@@ -37,6 +37,7 @@
     "multer": "^2.2.0",
     "mysql2": "^3.11.5",
     "nodemailer": "^6.10.1",
+    "sanitize-html": "^2.19.0",
     "streamifier": "^0.1.1"
   },
   "devDependencies": {

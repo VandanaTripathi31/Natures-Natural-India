@@ -11,7 +11,14 @@ const sameId = (a, b) => String(a) === String(b);
 
 function fieldOf(doc, path) {
   const v = doc[path];
-  return v === undefined && doc.toObject ? doc.toObject()[path] : v;
+  if (v !== undefined || !doc.toObject) return v;
+  // dotted paths ("image.public_id") are resolved on the plain object
+  const walk = (value, keys) => {
+    if (value == null || !keys.length) return value;
+    if (Array.isArray(value)) return value.flatMap((item) => walk(item, keys));
+    return walk(value[keys[0]], keys.slice(1));
+  };
+  return walk(doc.toObject(), path.split("."));
 }
 
 function test(value, cond) {
@@ -86,12 +93,23 @@ export function installFakeDb({ models }) {
       let view = doc;
       for (const spec of opts.populate) {
         const path = typeof spec === "string" ? spec : spec.path;
-        const ref = Model.schema.path(path)?.options?.ref;
+        const schemaPath = Model.schema.path(path);
+        const ref = schemaPath?.options?.ref ?? schemaPath?.caster?.options?.ref ?? schemaPath?.embeddedSchemaType?.options?.ref ?? schemaPath?.getEmbeddedSchemaType?.()?.options?.ref;
         const RefModel = byName[ref];
         if (!RefModel) continue;
-        let target = stores.get(RefModel).find((d) => sameId(d._id, fieldOf(doc, path))) ?? null;
-        if (target && spec.match && !matches(target, spec.match)) target = null; // populate({ match })
-        view = Object.create(view, { [path]: { value: target, enumerable: true } });
+        const raw = fieldOf(doc, path);
+        const lookup = (id) => {
+          const t = stores.get(RefModel).find((d) => sameId(d._id, id)) ?? null;
+          return t && spec.match && !matches(t, spec.match) ? null : t; // populate({ match })
+        };
+        // array refs populate to an array of the documents that still exist
+        const target = Array.isArray(raw) ? raw.map(lookup).filter(Boolean) : lookup(raw);
+        // A Proxy (not Object.create) so Mongoose getters for every other
+        // path still run against the real document.
+        const base = view;
+        view = new Proxy(base, {
+          get: (t, prop) => (prop === path ? target : Reflect.get(t, prop, t)),
+        });
       }
       return view;
     });
@@ -100,7 +118,8 @@ export function installFakeDb({ models }) {
         const plain = d.toObject ? d.toObject() : { ...d };
         for (const spec of opts.populate) {
           const path = typeof spec === "string" ? spec : spec.path;
-          if (d[path] && d[path].toObject) plain[path] = d[path].toObject();
+          if (Array.isArray(d[path])) plain[path] = d[path].map((x) => (x.toObject ? x.toObject() : x));
+          else if (d[path] && d[path].toObject) plain[path] = d[path].toObject();
         }
         return plain;
       });

@@ -44,6 +44,12 @@ const blogSchema = new mongoose.Schema(
       public_id: String,
       url: String,
     },
+    // Alt text for the featured image (added with the admin blog editor).
+    imageAlt: {
+      type: String,
+      trim: true,
+      maxlength: [255, "Image alt text cannot exceed 255 characters"],
+    },
     author: {
       type: String,
       trim: true,
@@ -76,6 +82,12 @@ const blogSchema = new mongoose.Schema(
     },
     // Magento `status`: 1 = enabled/published, 0 = disabled/draft. Only
     // published posts are ever returned by the public API.
+    // Slugs this post used to be served under. Public lookups of an old slug
+    // answer with the current one so the old URL redirects instead of 404ing.
+    previousSlugs: {
+      type: [String],
+      default: [],
+    },
     isActive: {
       type: Boolean,
       default: true,
@@ -100,5 +112,6 @@ const blogSchema = new mongoose.Schema(
 
 blogSchema.index({ title: "text", slug: "text", tags: "text" });
 blogSchema.index({ isActive: 1, publishedAt: -1 });
+blogSchema.index({ previousSlugs: 1 });
 
 export default mongoose.model("Blog", blogSchema);
