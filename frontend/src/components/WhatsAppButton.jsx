@@ -20,7 +20,7 @@ export default function WhatsAppButton() {
         position: "fixed",
         right: "28px",
         bottom: "168px",
-        zIndex: 900,
+        zIndex: 1800,
         display: "flex",
         alignItems: "center",
         gap: "0px",
