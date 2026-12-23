@@ -18,6 +18,7 @@ const { default: authRoutes } = await import("./src/routes/authRoutes.js");
 const { default: categoryRoutes } = await import("./src/routes/categoryRoutes.js");
 const { default: productRoutes } = await import("./src/routes/productRoutes.js");
 const { default: publicRoutes } = await import("./src/routes/publicRoutes.js");
+const { default: blogRoutes } = await import("./src/routes/blogRoutes.js");
 const { default: enquiryRoutes } = await import("./src/routes/enquiryRoutes.js");
 const { errorHandler, notFoundHandler } = await import(
   "./src/middleware/errorMiddleware.js"
@@ -71,6 +72,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/public", publicRoutes);
+app.use("/api/blogs", blogRoutes);
 app.use("/api/enquiries", enquiryRoutes);
 
 app.use(notFoundHandler);

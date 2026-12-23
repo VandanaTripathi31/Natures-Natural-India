@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   FolderTree,
   Package,
+  Newspaper,
   Inbox,
   LogOut,
   Leaf,
@@ -20,6 +21,7 @@ const navItems = [
   { label: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
   { label: "Categories", href: "/admin/categories", icon: FolderTree },
   { label: "Products", href: "/admin/products", icon: Package },
+  { label: "Blogs", href: "/admin/blogs", icon: Newspaper },
   { label: "Enquiries", href: "/admin/enquiries", icon: Inbox },
 ];
 

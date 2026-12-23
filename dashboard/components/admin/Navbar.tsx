@@ -20,6 +20,7 @@ const pageTitles: Record<string, { title: string; eyebrow: string }> = {
   "/admin/dashboard": { title: "Dashboard Overview", eyebrow: "Overview" },
   "/admin/categories": { title: "Category Management", eyebrow: "Catalogue" },
   "/admin/products": { title: "Product Management", eyebrow: "Catalogue" },
+  "/admin/blogs": { title: "Blog Management", eyebrow: "Content" },
   "/admin/orders": { title: "Order Management", eyebrow: "Commerce" },
   "/admin/customers": { title: "Customer Management", eyebrow: "Commerce" },
   "/admin/reports": { title: "Reports & Analytics", eyebrow: "Insights" },

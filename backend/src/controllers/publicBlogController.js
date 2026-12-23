@@ -37,6 +37,7 @@ function formatBlogDetail(blog) {
     metaTitle: blog.metaTitle || blog.title,
     metaDescription: blog.metaDescription || blog.excerpt || "",
     metaKeywords: blog.metaKeywords ?? "",
+    imageAlt: blog.imageAlt ?? "",
   };
 }
 
@@ -113,6 +114,18 @@ export async function getPublicBlogBySlug(req, res) {
     }).populate({ path: "categories", select: "title slug" });
 
     if (!blog) {
+      // A post whose slug was changed in the admin: tell the site where it
+      // lives now so the old URL can redirect. Still a 404 for any other
+      // client, so the existing contract is unchanged.
+      const moved = await Blog.findOne({
+        previousSlugs: req.params.slug,
+        isActive: true,
+      }).select("slug");
+      if (moved) {
+        return res
+          .status(404)
+          .json({ message: "Blog not found", redirectTo: moved.slug });
+      }
       return res.status(404).json({ message: "Blog not found" });
     }
 

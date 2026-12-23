@@ -114,7 +114,7 @@ export default function BlogDetailView({ blog, related = [] }) {
           <div className="relative mt-8 aspect-[16/9] w-full overflow-hidden rounded-2xl bg-white">
             <SafeImage
               src={heroImageUrl}
-              alt={blog.title}
+              alt={blog.imageAlt || blog.title}
               fill
               priority
               className="object-cover"

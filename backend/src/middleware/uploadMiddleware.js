@@ -50,3 +50,24 @@ export function handleProductUpload(req, res, next) {
     return next();
   });
 }
+
+export const uploadBlogImage = multer({
+  storage,
+  fileFilter: imageFilter,
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+    files: 1,
+  },
+}).single("image");
+
+export function handleBlogUpload(req, res, next) {
+  uploadBlogImage(req, res, (error) => {
+    if (error) {
+      return res.status(400).json({
+        message: error.message || "Image upload failed",
+      });
+    }
+
+    return next();
+  });
+}
