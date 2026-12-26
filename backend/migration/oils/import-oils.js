@@ -37,6 +37,17 @@
 //                       3 photos from the RAR archives. Products that have any
 //                       working (e.g. Cloudinary) image are left alone. The old
 //                       image list is kept in the backup.
+//   --set-images a=b,c  for the EXISTING products with slug "a" (and "c"): replace
+//                       their images with the client's 3 photos of the Sheet oil
+//                       "b" (a plain "c" means the Sheet oil with the same slug).
+//                       Works for products that already have images (unlike
+//                       --replace-legacy-images). Only the product's image list
+//                       changes. Old Cloudinary files are NOT deleted (they are
+//                       listed in the report and kept in the backup), so
+//                       nothing can break. e.g.
+//                       --set-images ginger-essential-oil=ginger-oil,garlic-oil
+//   --only-set-images   with --set-images: do ONLY that — create, update, fill,
+//                       move and legacy-image replacement are all skipped.
 //   --force-similar a,b create these slugs even though a look-alike product
 //                       exists (after a human reviewed the POSSIBLE DUPLICATE).
 //   --map-existing a=b  treat the Sheet oil with slug "a" as the EXISTING
@@ -122,6 +133,8 @@ export async function runImport(options, deps = {}) {
     fillEmpty = false,
     moveExisting = false,
     replaceLegacyImages = false,
+    setImages = {},
+    onlySetImages = false,
     forceSimilar = [],
     mapExisting = {},
     confirmDb = null,
@@ -144,6 +157,9 @@ export async function runImport(options, deps = {}) {
     moved: [],
     wouldReplaceImages: [],
     replacedImages: [],
+    wouldSetImages: [],
+    setImagesDone: [],
+    orphanedImages: [],
     filled: [],
     pending: [],
     nameOnly: [],
@@ -369,6 +385,41 @@ export async function runImport(options, deps = {}) {
     }
   }
 
+  if (onlySetImages) {
+    for (const w of work) w.action = w.move = w.replaceImages = undefined;
+    report.create = [];
+  }
+
+  // ---- --set-images: swap the photos of named EXISTING products ----
+  const setImagePlans = [];
+  for (const [targetSlug, oilSlug] of Object.entries(setImages)) {
+    const w = work.find((x) => x.slug === oilSlug);
+    if (!w) {
+      report.problems.push(`--set-images ${targetSlug}=${oilSlug}: no importable Sheet oil with slug "${oilSlug}"`);
+      continue;
+    }
+    if (!imagesDir) {
+      report.problems.push(`--set-images ${targetSlug}: needs --images-dir`);
+      continue;
+    }
+    if (!dbReady) continue; // offline: nothing to look up
+    const existing = await Product.findOne({ $or: [{ slug: targetSlug }, { previousSlugs: targetSlug }] });
+    if (!existing) {
+      report.problems.push(`--set-images ${targetSlug}: no product with this slug in the database`);
+      continue;
+    }
+    if (w.missingImages.length) continue; // already reported as a PROBLEM
+    const current = (existing.images || []).map((i) => i.public_id).filter(Boolean);
+    const wanted = ["1", "2", "3"].map((n) => `${CLOUDINARY_FOLDER}/${oilSlug}-${n}`);
+    if (current.length === 3 && current.every((id, i) => id === wanted[i])) {
+      report.unchanged.push(`${existing.name}: already uses the client's photos`);
+      continue;
+    }
+    const note = `"${existing.name}" (/${existing.slug}.html): ${existing.images?.length || 0} current image(s) → the client's 3 photos from "${w.folder.folder}"`;
+    report.wouldSetImages.push(note);
+    setImagePlans.push({ w, existing, note });
+  }
+
   report.summary = {
     sheetRows: records.length,
     importable: work.length,
@@ -377,6 +428,7 @@ export async function runImport(options, deps = {}) {
     unchanged: report.unchanged.length,
     wouldMove: report.wouldMove.length,
     wouldReplaceImages: report.wouldReplaceImages.length,
+    wouldSetImages: report.wouldSetImages.length,
     pendingNoContent: report.pending.length,
     nameOnlyRows: report.nameOnly.length,
     problems: report.problems.length,
@@ -390,8 +442,8 @@ export async function runImport(options, deps = {}) {
   }
 
   // Nothing to write (idempotent re-run): no backup needed.
-  if (!work.some((x) => x.action || x.move || x.replaceImages)) {
-    report.summary.created = report.summary.updated = report.summary.filled = report.summary.moved = report.summary.replacedImages = report.summary.failed = 0;
+  if (!setImagePlans.length && !work.some((x) => x.action || x.move || x.replaceImages)) {
+    report.summary.created = report.summary.updated = report.summary.filled = report.summary.moved = report.summary.replacedImages = report.summary.setImages = report.summary.failed = 0;
     return report;
   }
 
@@ -501,6 +553,22 @@ export async function runImport(options, deps = {}) {
     }
   }
 
+  for (const plan of setImagePlans) {
+    try {
+      const p = plan.existing;
+      const before = (p.images || []).map((i) => i.public_id || i.url);
+      p.images = await uploadAll(plan.w);
+      await p.save();
+      report.setImagesDone.push(plan.note);
+      // Old files stay on Cloudinary (never deleted here); listed so the owner can clean them up later.
+      report.orphanedImages.push(`${p.name}: ${before.join(", ") || "(none)"}`);
+      log(`set images: ${plan.note}`);
+    } catch (err) {
+      report.failures.push(`${plan.existing.name}: ${err.message}`);
+      log(`FAILED images for ${plan.existing.name}: ${err.message} (left unchanged; re-run to retry)`);
+    }
+  }
+
   // Verify what was created really is in the database.
   for (const name of report.created) {
     const slug = slugify(name);
@@ -511,6 +579,7 @@ export async function runImport(options, deps = {}) {
   report.summary.filled = report.filled.length;
   report.summary.moved = report.moved.length;
   report.summary.replacedImages = report.replacedImages.length;
+  report.summary.setImages = report.setImagesDone.length;
   report.summary.failed = report.failures.length;
   return report;
 }
@@ -532,6 +601,7 @@ function printReport(report) {
   print("WOULD FILL EMPTY FIELDS (--fill-empty)", report.wouldFill);
   print("WOULD MOVE EXISTING PRODUCTS TO THE SHEET'S CATEGORY (--move-existing)", report.wouldMove);
   print("WOULD REPLACE BROKEN OLD-SHOP IMAGES WITH THE CLIENT'S PHOTOS (--replace-legacy-images)", report.wouldReplaceImages);
+  print("WOULD SET THE CLIENT'S PHOTOS ON EXISTING PRODUCTS (--set-images)", report.wouldSetImages);
   print("PENDING — no readable client content / not imported", report.pending);
   const inDb = report.nameOnly.filter((n) => n.inDatabase);
   const notInDb = report.nameOnly.filter((n) => n.inDatabase === false);
@@ -551,6 +621,8 @@ function printReport(report) {
     print("FILLED", report.filled);
     print("MOVED (category only)", report.moved);
     print("IMAGES REPLACED", report.replacedImages);
+    print("PHOTOS SET (--set-images)", report.setImagesDone);
+    print("OLD IMAGES NO LONGER USED (left on Cloudinary, not deleted)", report.orphanedImages);
     print("FAILED", report.failures);
     console.log(`\nBackup: ${report.backup}`);
   } else {
@@ -572,6 +644,16 @@ async function cli() {
     fillEmpty: argv.includes("--fill-empty"),
     moveExisting: argv.includes("--move-existing"),
     replaceLegacyImages: argv.includes("--replace-legacy-images"),
+    setImages: Object.fromEntries(
+      String(argAt("--set-images") || "")
+        .split(",")
+        .filter(Boolean)
+        .map((pair) => {
+          const [target, oil] = pair.split("=").map((x) => x.trim());
+          return [target, oil || target];
+        }),
+    ),
+    onlySetImages: argv.includes("--only-set-images"),
     forceSimilar: String(argAt("--force-similar") || "").split(",").filter(Boolean),
     mapExisting: Object.fromEntries(
       String(argAt("--map-existing") || "")
@@ -583,7 +665,7 @@ async function cli() {
     log: console.log,
   };
   if (argv.includes("--help")) {
-    console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(0, 52).join("\n"));
+    console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(0, 64).join("\n"));
     return;
   }
   if (!options.imagesDir) console.warn("! --images-dir not given: image mapping cannot be checked.");

@@ -27,7 +27,7 @@ const highlights = [
 ];
 
 const certBadges = [
-  { src: "/images/ISO.png", label: "ISO 9001:2008" },
+  { src: "/images/ISO.png", label: "ISO 9001:2015" },
   { src: "/images/WHO-GMP.png", label: "WHO-GMP" },
   { src: "/images/HACCP.png", label: "HACCP" },
   { src: "/images/Halal.png", label: "Halal Certified" },

@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
   Stacking order (bottom-right corner, closest to the edge first):
   BackToTop (bottom: 28px) < InquiryWidget "Get Bulk Quote" (bottom: 98px)
-  < WhatsAppButton (bottom: 168px) — this one sits lowest, underneath the
+  < WhatsAppButton (bottom: 204px) — this one sits lowest, underneath the
   other two floating buttons.
   Drop <BackToTop /> once near the root layout, alongside <Navbar /> /
   <InquiryWidget /> / <Footer />.

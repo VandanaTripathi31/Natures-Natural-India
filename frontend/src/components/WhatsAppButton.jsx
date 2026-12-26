@@ -19,7 +19,7 @@ export default function WhatsAppButton() {
         // and back-to-top (bottom:28) so none overlap.
         position: "fixed",
         right: "28px",
-        bottom: "168px",
+        bottom: "204px",
         zIndex: 1800,
         display: "flex",
         alignItems: "center",
