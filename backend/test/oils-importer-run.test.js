@@ -467,3 +467,78 @@ test("Liquid Herbal Extracts + Ayurvedic Herbal Oils: 88 products, unreadable do
   assert.ok(dhan && dhan.images.length === 3, "Dhanavantara maps to the 'Dhanvantara' image folder");
   assert.ok(ayu.find((p) => p.slug === "coconut-oil").images.length === 3);
 });
+
+test("--set-images swaps the photos of named existing products (incl. a different slug, and ones that already have good images)", async () => {
+  const db = setup();
+  const cat = db.all(Category)[0]._id;
+  const old = (n) => ({ public_id: `natures-national/products/old_${n}`, url: `https://res.cloudinary.com/djflaktzu/old_${n}.jpg` });
+  const nutmeg = db.add(Product, { name: "Nutmeg Essential Oil", slug: "nutmeg-oil", category: cat, description: "Mine", images: [old(1), old(2)] });
+  const gingerEss = db.add(Product, { name: "Ginger Essential Oil", slug: "ginger-essential-oil", category: cat, images: [old(3)] });
+  const almond = db.add(Product, { name: "Organic Sweet Almond Oil", slug: "organic-sweet-almond-oil", category: cat, images: [old(4)] });
+  const other = db.add(Product, { name: "Sage Oil", slug: "sage-oil", category: cat, images: [old(5)] });
+  const opts = { ...base(), setImages: { "nutmeg-oil": "nutmeg-oil", "ginger-essential-oil": "ginger-oil", "organic-sweet-almond-oil": "almond-oil" } };
+
+  const dry = await runImport(opts, deps());
+  assert.equal(dry.wouldSetImages.length, 3);
+  assert.deepEqual(dry.problems, []);
+  assert.equal(nutmeg.images[0].public_id, "natures-national/products/old_1", "dry run writes nothing");
+
+  const cloud = fakeCloudinary();
+  const r = await runImport({ ...opts, commit: true, confirmDb: "nni_test" }, deps({ cloudinary: cloud }));
+  assert.equal(r.summary.setImages, 3);
+  assert.deepEqual(nutmeg.images.map((i) => i.public_id), [1, 2, 3].map((n) => `naturesnational/oils/nutmeg-oil-${n}`));
+  assert.deepEqual(gingerEss.images.map((i) => i.public_id), [1, 2, 3].map((n) => `naturesnational/oils/ginger-oil-${n}`));
+  assert.deepEqual(almond.images.map((i) => i.public_id), [1, 2, 3].map((n) => `naturesnational/oils/almond-oil-${n}`));
+  assert.equal(nutmeg.description, "Mine", "only images change");
+  assert.equal(nutmeg.slug, "nutmeg-oil");
+  assert.equal(other.images[0].public_id, "natures-national/products/old_5", "unrelated product untouched");
+  assert.equal(r.orphanedImages.length, 3);
+  assert.ok(r.orphanedImages[0].includes("old_"), "old images are listed, never deleted");
+  const backup = JSON.parse(fs.readFileSync(r.backup, "utf8"));
+  assert.equal(backup.products.find((p) => p.slug === "nutmeg-oil").images[0].public_id, "natures-national/products/old_1");
+
+  // idempotent: already on the client's photos -> nothing written, no backup
+  const again = await runImport({ ...opts, commit: true, confirmDb: "nni_test" }, deps({ cloudinary: fakeCloudinary() }));
+  assert.equal(again.summary.setImages, 0);
+  assert.equal(again.backup, null);
+  assert.equal(again.unchanged.filter((u) => u.includes("already uses the client's photos")).length, 3);
+});
+
+test("--set-images refuses unknown products / oils (PROBLEMS block --commit) and an upload failure leaves the product alone", async () => {
+  const db = setup();
+  const cat = db.all(Category)[0]._id;
+  const garlic = db.add(Product, { name: "Garlic Essential Oil", slug: "garlic-oil", category: cat, images: [{ public_id: "x", url: "https://res.cloudinary.com/djflaktzu/x.jpg" }] });
+  const bad = await runImport({ ...base(), setImages: { "no-such-product": "garlic-oil", "garlic-oil": "no-such-oil" } }, deps());
+  assert.equal(bad.problems.length, 2);
+  await assert.rejects(() => runImport({ ...base(), setImages: { "no-such-product": "garlic-oil" }, commit: true, confirmDb: "nni_test" }, deps()), /Refusing to write/);
+
+  const r = await runImport({ ...base(), setImages: { "garlic-oil": "garlic-oil" }, commit: true, confirmDb: "nni_test" }, deps({ cloudinary: fakeCloudinary({ failFor: ["garlic-oil-2"] }) }));
+  assert.equal(r.failures.length, 1);
+  assert.equal(garlic.images[0].public_id, "x");
+  assert.equal(garlic.images.length, 1);
+});
+
+test("--set-images works for the Ayurvedic Aloe Vera product (existing slug differs from the Sheet's)", async () => {
+  const db = setup();
+  const cat = db.all(Category)[3]._id;
+  const aloe = db.add(Product, { name: "Aloe Vera Ayurvedic Herbal Oil", slug: "aloe-vera-ayurvedic-herbal-oil", category: cat, images: [{ public_id: "natures-national/products/q7y", url: "https://res.cloudinary.com/djflaktzu/q7y.jpg" }] });
+  const opts = { records: allRecords, imagesDir: IMAGES_WITH_LIQUID, backupDir: fs.mkdtempSync(path.join(os.tmpdir(), "oilbk-")), setImages: { "aloe-vera-ayurvedic-herbal-oil": "aloe-vera" } };
+  const dry = await runImport(opts, deps());
+  assert.equal(dry.wouldSetImages.length, 1);
+  assert.ok(dry.wouldSetImages[0].includes("Aloe Vera Ayurvedic Herbal Oil"));
+  const r = await runImport({ ...opts, commit: true, confirmDb: "nni_test" }, deps());
+  assert.equal(r.summary.setImages, 1);
+  assert.deepEqual(aloe.images.map((i) => i.public_id), [1, 2, 3].map((n) => `naturesnational/oils/aloe-vera-${n}`));
+});
+
+test("--only-set-images changes nothing but the named products' photos", async () => {
+  const db = setup();
+  const cat = db.all(Category)[0]._id;
+  const nutmeg = db.add(Product, { name: "Nutmeg Essential Oil", slug: "nutmeg-oil", category: cat, images: [{ public_id: "o", url: "https://res.cloudinary.com/djflaktzu/o.jpg" }] });
+  const r = await runImport({ ...base(), setImages: { "nutmeg-oil": "nutmeg-oil" }, onlySetImages: true, fillEmpty: true, commit: true, confirmDb: "nni_test" }, deps());
+  assert.equal(r.summary.setImages, 1);
+  assert.equal(r.summary.created, 0);
+  assert.equal(db.all(Product).length, 1, "no product was created");
+  assert.equal(nutmeg.images.length, 3);
+  assert.ok(!nutmeg.description, "fill-empty was skipped too");
+});

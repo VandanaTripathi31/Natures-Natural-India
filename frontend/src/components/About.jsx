@@ -17,7 +17,7 @@ const certs = [
   { label: "Halal", img: halalImg },
   { label: "WHO-GMP", img: whoGmpImg },
   { label: "GMP Quality", img: gmpImg },
-  { label: "ISO 9001", img: isoImg },
+  { label: "ISO 9001:2015", img: isoImg },
   { label: "HACCP", img: haccpImg },
   { label: "Spices Board", img: spicesImg },
 ];

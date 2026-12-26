@@ -180,7 +180,7 @@ const certs = [
   { title: "HACCP Certified", color: "#b8962e" },
   { title: "Spices Board India", color: "#2a4a8a" },
   { title: "GMP Quality", color: "#2a5a9a" },
-  { title: "ISO 9001:2008", color: "#1a4a8a" },
+  { title: "ISO 9001:2015", color: "#1a4a8a" },
 ];
 
 export default function QualityAssurance() {
